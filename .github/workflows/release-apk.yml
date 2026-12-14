@@ -1,0 +1,81 @@
+name: Build and Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Build installable Android APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Prepare Release APK asset
+        id: prepare
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG_NAME="${{ github.event.inputs.tag_name }}"
+          else
+            TAG_NAME="${GITHUB_REF_NAME}"
+          fi
+          APK_NAME="ClipVault-${TAG_NAME}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          ls -lh "${APK_NAME}"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.prepare.outputs.apk_name }}
+          path: ${{ steps.prepare.outputs.apk_name }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prepare.outputs.tag_name }}
+          name: "ClipVault ${{ steps.prepare.outputs.tag_name }}"
+          body: |
+            ## ClipVault ${{ steps.prepare.outputs.tag_name }}
+
+            支持解析并下载 **X (Twitter)**、**Instagram** 与 **哔哩哔哩 (Bilibili)** 公开视频至本地相册（`Movies/ClipVault`）。
+
+            ### 主要特性
+            - **三平台智能识别**：支持粘贴链接、纯 BV 号及 B站完整分享文案（含 `b23.tv` 短链与多P分集切换）
+            - **系统分享直达**：在 X / Instagram / B站 中点击「分享 → ClipVault」即可自动解析
+            - **相册直存**：Android 10+ 通过 `MediaStore` 直接保存到系统相册，支持实时下载进度与取消
+            - **下载记录 & 自定义解析服务**：支持按平台筛选历史记录，支持在设置中配置自托管解析服务提升 Instagram 稳定性
+
+            ### 安装说明
+            - 最低支持 **Android 8.0 (API 26)**
+            - 下载下方附件中的 `.apk` 文件后在手机上直接安装（首次安装需允许浏览器或文件管理器“安装未知应用”）
+          files: ${{ steps.prepare.outputs.apk_name }}
