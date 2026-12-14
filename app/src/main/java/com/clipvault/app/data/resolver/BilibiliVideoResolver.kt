@@ -1,6 +1,11 @@
 package com.clipvault.app.data.resolver
 
 import com.clipvault.app.data.network.HttpClientProvider
+import com.clipvault.app.data.network.asArrayOrEmpty
+import com.clipvault.app.data.network.asIntOrNull
+import com.clipvault.app.data.network.asLongOrNull
+import com.clipvault.app.data.network.asObjectOrNull
+import com.clipvault.app.data.network.asStringOrNull
 import com.clipvault.app.domain.model.AppSettings
 import com.clipvault.app.domain.model.ExtractedLink
 import com.clipvault.app.domain.model.Platform
@@ -13,12 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -148,9 +147,9 @@ class BilibiliVideoResolver(
         }
         return runCatching {
             val spiJson = fetchJson("$apiBase/x/frontend/finger/spi", cookie = null)
-            val data = spiJson["data"]?.jsonObject ?: return@runCatching null
-            val b3 = data["b_3"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val b4 = data["b_4"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val data = spiJson["data"].asObjectOrNull() ?: return@runCatching null
+            val b3 = data["b_3"].asStringOrNull().orEmpty()
+            val b4 = data["b_4"].asStringOrNull().orEmpty()
             val built = buildList {
                 if (b3.isNotBlank()) add("buvid3=$b3")
                 if (b4.isNotBlank()) add("buvid4=$b4")
@@ -179,7 +178,6 @@ class BilibiliVideoResolver(
             return viewAttempt.getOrThrow()
         }
 
-        // Refresh anonymous buvid3 cookie once if view returned HTTP 412
         val firstErr = viewAttempt.exceptionOrNull()
         if (firstErr?.message?.contains("412") == true) {
             val refreshedCookie = getOrFetchSessionCookie(forceRefresh = true)
@@ -194,7 +192,6 @@ class BilibiliVideoResolver(
             }
         }
 
-        // Fallback to /x/player/pagelist which remains accessible even when /view returns 412
         val pagelistAttempt = runCatching {
             val pagelistJson = fetchJson("$apiBase/x/player/pagelist?$viewQuery", cookie = initialCookie)
             parsePagelistMetadata(pagelistJson, contentId, requestedPage)
@@ -225,7 +222,8 @@ class BilibiliVideoResolver(
             if (!response.isSuccessful) {
                 throw ResolverException("Bilibili 接口请求失败 (HTTP ${response.code})")
             }
-            return json.parseToJsonElement(body).jsonObject
+            return json.parseToJsonElement(body).asObjectOrNull()
+                ?: throw ResolverException("Bilibili 接口返回了非 JSON 对象")
         }
     }
 
@@ -241,9 +239,9 @@ class BilibiliVideoResolver(
     )
 
     internal fun parseViewMetadata(root: JsonObject, requestedPage: Int): BilibiliViewMeta {
-        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        val code = root["code"].asIntOrNull() ?: -1
         if (code != 0) {
-            val msg = root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val msg = root["message"].asStringOrNull().orEmpty()
             val friendly = when (code) {
                 -404, 62002 -> "视频不存在、已下架或仅限特定区域观看"
                 -403 -> "该视频需要登录或受权限限制，仅支持公开免费视频"
@@ -253,32 +251,32 @@ class BilibiliVideoResolver(
             throw ResolverException(friendly)
         }
 
-        val data = root["data"]?.jsonObject
+        val data = root["data"].asObjectOrNull()
             ?: throw ResolverException("B站返回的视频信息为空")
 
-        val bvid = data["bvid"]?.jsonPrimitive?.contentOrNull
-        val aid = data["aid"]?.jsonPrimitive?.longOrNull
+        val bvid = data["bvid"].asStringOrNull()
+        val aid = data["aid"].asLongOrNull()
         if (bvid.isNullOrBlank() && aid == null) {
             throw ResolverException("未能读取视频 BV/AV 号")
         }
-        val title = data["title"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "B站视频 ${bvid ?: aid}" }
-        val author = data["owner"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+        val title = data["title"].asStringOrNull().orEmpty().ifBlank { "B站视频 ${bvid ?: aid}" }
+        val author = data["owner"].asObjectOrNull()?.get("name").asStringOrNull()
             .orEmpty().ifBlank { "UP主" }
-        val coverUrl = normalizeHttpsUrl(data["pic"]?.jsonPrimitive?.contentOrNull)
-        val duration = data["duration"]?.jsonPrimitive?.intOrNull
+        val coverUrl = normalizeHttpsUrl(data["pic"].asStringOrNull())
+        val duration = data["duration"].asIntOrNull()
 
-        val pages = data["pages"]?.jsonArray.orEmpty().mapIndexedNotNull { idx, elem ->
-            val pObj = elem.jsonObject
-            val cid = pObj["cid"]?.jsonPrimitive?.longOrNull ?: return@mapIndexedNotNull null
+        val pages = data["pages"].asArrayOrEmpty().mapIndexedNotNull { idx, elem ->
+            val pObj = elem.asObjectOrNull() ?: return@mapIndexedNotNull null
+            val cid = pObj["cid"].asLongOrNull() ?: return@mapIndexedNotNull null
             VideoPage(
-                page = pObj["page"]?.jsonPrimitive?.intOrNull ?: (idx + 1),
+                page = pObj["page"].asIntOrNull() ?: (idx + 1),
                 cid = cid,
-                title = pObj["part"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                durationSeconds = pObj["duration"]?.jsonPrimitive?.intOrNull ?: 0
+                title = pObj["part"].asStringOrNull().orEmpty(),
+                durationSeconds = pObj["duration"].asIntOrNull() ?: 0
             )
         }
 
-        val fallbackCid = data["cid"]?.jsonPrimitive?.longOrNull
+        val fallbackCid = data["cid"].asLongOrNull()
         val resolvedPages = if (pages.isNotEmpty()) {
             pages
         } else if (fallbackCid != null) {
@@ -307,27 +305,27 @@ class BilibiliVideoResolver(
         contentId: String,
         requestedPage: Int
     ): BilibiliViewMeta {
-        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        val code = root["code"].asIntOrNull() ?: -1
         if (code != 0) {
             throw ResolverException("B站分P列表获取失败（错误码 $code）")
         }
-        val items = root["data"]?.jsonArray.orEmpty()
+        val items = root["data"].asArrayOrEmpty()
         if (items.isEmpty()) {
             throw ResolverException("未找到该 B站视频的分P信息")
         }
 
         var firstFrame: String? = null
         val pages = items.mapIndexedNotNull { idx, elem ->
-            val pObj = elem.jsonObject
-            val cid = pObj["cid"]?.jsonPrimitive?.longOrNull ?: return@mapIndexedNotNull null
+            val pObj = elem.asObjectOrNull() ?: return@mapIndexedNotNull null
+            val cid = pObj["cid"].asLongOrNull() ?: return@mapIndexedNotNull null
             if (firstFrame == null) {
-                firstFrame = normalizeHttpsUrl(pObj["first_frame"]?.jsonPrimitive?.contentOrNull)
+                firstFrame = normalizeHttpsUrl(pObj["first_frame"].asStringOrNull())
             }
             VideoPage(
-                page = pObj["page"]?.jsonPrimitive?.intOrNull ?: (idx + 1),
+                page = pObj["page"].asIntOrNull() ?: (idx + 1),
                 cid = cid,
-                title = pObj["part"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                durationSeconds = pObj["duration"]?.jsonPrimitive?.intOrNull ?: 0
+                title = pObj["part"].asStringOrNull().orEmpty(),
+                durationSeconds = pObj["duration"].asIntOrNull() ?: 0
             )
         }
 
@@ -367,30 +365,30 @@ class BilibiliVideoResolver(
     }
 
     internal fun parsePlayUrlVariant(root: JsonObject): VideoVariant {
-        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        val code = root["code"].asIntOrNull() ?: -1
         if (code != 0) {
-            val msg = root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val msg = root["message"].asStringOrNull().orEmpty()
             throw ResolverException("无法获取该 B站公开视频流（${msg.ifBlank { "可能需要大会员或登录" }}）")
         }
 
-        val data = root["data"]?.jsonObject
+        val data = root["data"].asObjectOrNull()
             ?: throw ResolverException("播放地址响应为空")
-        val durlList = data["durl"]?.jsonArray.orEmpty()
-        val firstSegment = durlList.firstOrNull()?.jsonObject
+        val durlList = data["durl"].asArrayOrEmpty()
+        val firstSegment = durlList.firstOrNull().asObjectOrNull()
             ?: throw ResolverException("未找到可直链下载的 MP4 视频流（部分番剧/付费内容不支持）")
 
-        val streamUrl = firstSegment["url"]?.jsonPrimitive?.contentOrNull
+        val streamUrl = firstSegment["url"].asStringOrNull()
             ?: throw ResolverException("视频流地址为空")
-        val backups = firstSegment["backup_url"]?.jsonArray.orEmpty()
-            .mapNotNull { it.jsonPrimitive.contentOrNull }
+        val backups = firstSegment["backup_url"].asArrayOrEmpty()
+            .mapNotNull { it.asStringOrNull() }
             .filter { it.isNotBlank() }
-        val sizeBytes = firstSegment["size"]?.jsonPrimitive?.longOrNull
+        val sizeBytes = firstSegment["size"].asLongOrNull()
 
-        val qualityCode = data["quality"]?.jsonPrimitive?.intOrNull ?: 64
-        val acceptQualities = data["accept_quality"]?.jsonArray.orEmpty()
-            .mapNotNull { it.jsonPrimitive.intOrNull }
-        val acceptDescriptions = data["accept_description"]?.jsonArray.orEmpty()
-            .mapNotNull { it.jsonPrimitive.contentOrNull }
+        val qualityCode = data["quality"].asIntOrNull() ?: 64
+        val acceptQualities = data["accept_quality"].asArrayOrEmpty()
+            .mapNotNull { it.asIntOrNull() }
+        val acceptDescriptions = data["accept_description"].asArrayOrEmpty()
+            .mapNotNull { it.asStringOrNull() }
 
         val descIndex = acceptQualities.indexOf(qualityCode)
         val qualityLabel = if (descIndex in acceptDescriptions.indices) {

@@ -1,6 +1,9 @@
 package com.clipvault.app.data.resolver
 
 import com.clipvault.app.data.network.HttpClientProvider
+import com.clipvault.app.data.network.asArrayOrEmpty
+import com.clipvault.app.data.network.asObjectOrNull
+import com.clipvault.app.data.network.asStringOrNull
 import com.clipvault.app.domain.model.AppSettings
 import com.clipvault.app.domain.model.ExtractedLink
 import com.clipvault.app.domain.model.VideoInfo
@@ -8,11 +11,6 @@ import com.clipvault.app.domain.model.VideoVariant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -76,12 +74,13 @@ class CustomApiResolver(
     }
 
     internal fun parseCustomResponse(rawBody: String, link: ExtractedLink): VideoInfo {
-        val root = runCatching { json.parseToJsonElement(rawBody).jsonObject }
-            .getOrElse { throw ResolverException("自定义解析服务返回的不是有效 JSON") }
+        val root = runCatching { json.parseToJsonElement(rawBody).asObjectOrNull() }
+            .getOrNull()
+            ?: throw ResolverException("自定义解析服务返回的不是有效 JSON")
 
-        val status = root["status"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val status = root["status"].asStringOrNull().orEmpty()
         if (status == "error") {
-            val errCode = root["error"]?.jsonObject?.get("code")?.jsonPrimitive?.contentOrNull
+            val errCode = root["error"].asObjectOrNull()?.get("code").asStringOrNull()
             throw ResolverException("自定义解析服务失败：${errCode ?: "未知错误"}")
         }
 
@@ -91,9 +90,9 @@ class CustomApiResolver(
 
         when (status) {
             "tunnel", "redirect", "stream" -> {
-                val directUrl = root["url"]?.jsonPrimitive?.contentOrNull
+                val directUrl = root["url"].asStringOrNull()
                     ?: throw ResolverException("解析响应缺少视频下载地址")
-                val filename = root["filename"]?.jsonPrimitive?.contentOrNull
+                val filename = root["filename"].asStringOrNull()
                 if (!filename.isNullOrBlank()) {
                     title = filename.removeSuffix(".mp4").removeSuffix(".webm")
                 }
@@ -106,14 +105,14 @@ class CustomApiResolver(
             }
 
             "picker" -> {
-                val picker = root["picker"]?.jsonArray.orEmpty()
+                val picker = root["picker"].asArrayOrEmpty()
                 picker.forEachIndexed { idx, element ->
-                    val item: JsonObject = element.jsonObject
-                    val type = item["type"]?.jsonPrimitive?.contentOrNull
-                    val itemUrl = item["url"]?.jsonPrimitive?.contentOrNull
+                    val item = element.asObjectOrNull() ?: return@forEachIndexed
+                    val type = item["type"].asStringOrNull()
+                    val itemUrl = item["url"].asStringOrNull()
                     if (itemUrl != null && (type == null || type == "video" || type == "gif")) {
                         if (thumb == null) {
-                            thumb = item["thumb"]?.jsonPrimitive?.contentOrNull
+                            thumb = item["thumb"].asStringOrNull()
                         }
                         variants += VideoVariant(
                             id = "custom_picker_$idx",
@@ -126,11 +125,10 @@ class CustomApiResolver(
             }
 
             else -> {
-                // Support generic simple JSON {"url": "...", "title": "...", "thumbnail": "..."}
-                val directUrl = root["url"]?.jsonPrimitive?.contentOrNull
+                val directUrl = root["url"].asStringOrNull()
                 if (!directUrl.isNullOrBlank()) {
-                    title = root["title"]?.jsonPrimitive?.contentOrNull ?: title
-                    thumb = root["thumbnail"]?.jsonPrimitive?.contentOrNull
+                    title = root["title"].asStringOrNull() ?: title
+                    thumb = root["thumbnail"].asStringOrNull()
                     variants += VideoVariant(
                         id = "custom_generic_0",
                         label = "MP4 视频",

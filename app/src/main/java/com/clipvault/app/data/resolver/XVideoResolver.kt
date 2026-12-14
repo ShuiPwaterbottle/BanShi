@@ -1,6 +1,12 @@
 package com.clipvault.app.data.resolver
 
 import com.clipvault.app.data.network.HttpClientProvider
+import com.clipvault.app.data.network.asArrayOrEmpty
+import com.clipvault.app.data.network.asDoubleOrNull
+import com.clipvault.app.data.network.asIntOrNull
+import com.clipvault.app.data.network.asLongOrNull
+import com.clipvault.app.data.network.asObjectOrNull
+import com.clipvault.app.data.network.asStringOrNull
 import com.clipvault.app.domain.model.AppSettings
 import com.clipvault.app.domain.model.ExtractedLink
 import com.clipvault.app.domain.model.Platform
@@ -11,13 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.Locale
@@ -41,7 +40,7 @@ class XVideoResolver(
         return withContext(Dispatchers.IO) {
             runCatching {
                 val resolvedLink = if (link.contentId == null) {
-                    val expanded = resolveFinalUrl(client, link.originalUrl)
+                    val expanded = resolveRedirectLocation(client, link.originalUrl)
                     UrlExtractor.parseSingleUrl(expanded)
                         ?: throw ResolverException("无法从短链接识别有效的 X 推文 ID")
                 } else {
@@ -106,18 +105,19 @@ class XVideoResolver(
     }
 
     internal fun parseFxTwitterJson(rawBody: String, sourceUrl: String): VideoInfo {
-        val root = json.parseToJsonElement(rawBody).jsonObject
-        val tweet = root["tweet"]?.jsonObject
+        val root = json.parseToJsonElement(rawBody).asObjectOrNull()
+            ?: throw ResolverException("FxTwitter 返回了无效响应")
+        val tweet = root["tweet"].asObjectOrNull()
             ?: throw ResolverException("未获取到推文详情，可能为私密推文或已删除")
 
-        val mainVideos = tweet["media"]?.jsonObject?.get("videos")?.jsonArray.orEmpty()
-        val quotedTweet = tweet["quote"]?.jsonObject
+        val mainVideos = tweet["media"].asObjectOrNull()?.get("videos").asArrayOrEmpty()
+        val quotedTweet = tweet["quote"].asObjectOrNull()
         val targetTweet: JsonObject
         val videosArray = if (mainVideos.isNotEmpty()) {
             targetTweet = tweet
             mainVideos
         } else {
-            val quotedVideos = quotedTweet?.get("media")?.jsonObject?.get("videos")?.jsonArray.orEmpty()
+            val quotedVideos = quotedTweet?.get("media").asObjectOrNull()?.get("videos").asArrayOrEmpty()
             if (quotedVideos.isNotEmpty() && quotedTweet != null) {
                 targetTweet = quotedTweet
                 quotedVideos
@@ -126,10 +126,10 @@ class XVideoResolver(
             }
         }
 
-        val authorObj = targetTweet["author"]?.jsonObject
-        val authorName = authorObj?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "X 用户" }
-        val screenName = authorObj?.get("screen_name")?.jsonPrimitive?.contentOrNull
-        val text = targetTweet["text"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val authorObj = targetTweet["author"].asObjectOrNull()
+        val authorName = authorObj?.get("name").asStringOrNull().orEmpty().ifBlank { "X 用户" }
+        val screenName = authorObj?.get("screen_name").asStringOrNull()
+        val text = targetTweet["text"].asStringOrNull().orEmpty().trim()
         val title = text.ifBlank { "${authorName} 的 X 视频" }
 
         val variants = mutableListOf<VideoVariant>()
@@ -138,27 +138,27 @@ class XVideoResolver(
         val multiVideo = videosArray.size > 1
 
         videosArray.forEachIndexed { mediaIdx, videoElem ->
-            val videoObj = videoElem.jsonObject
-            val thumb = videoObj["thumbnail_url"]?.jsonPrimitive?.contentOrNull
+            val videoObj = videoElem.asObjectOrNull() ?: return@forEachIndexed
+            val thumb = videoObj["thumbnail_url"].asStringOrNull()
             if (primaryThumb == null && !thumb.isNullOrBlank()) {
                 primaryThumb = thumb
             }
-            val durationSec = videoObj["duration"]?.jsonPrimitive?.doubleOrNull?.roundToInt()
+            val durationSec = videoObj["duration"].asDoubleOrNull()?.roundToInt()
             if (primaryDuration == null && durationSec != null && durationSec > 0) {
                 primaryDuration = durationSec
             }
 
-            val defaultWidth = videoObj["width"]?.jsonPrimitive?.intOrNull
-            val defaultHeight = videoObj["height"]?.jsonPrimitive?.intOrNull
-            val rawVariants = videoObj["variants"]?.jsonArray.orEmpty()
+            val defaultWidth = videoObj["width"].asIntOrNull()
+            val defaultHeight = videoObj["height"].asIntOrNull()
+            val rawVariants = videoObj["variants"].asArrayOrEmpty()
             val mp4Items = mutableListOf<VideoVariant>()
 
             rawVariants.forEachIndexed { vIdx, variantElem ->
-                val vObj = variantElem.jsonObject
-                val contentType = vObj["content_type"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val url = vObj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val vObj = variantElem.asObjectOrNull() ?: return@forEachIndexed
+                val contentType = vObj["content_type"].asStringOrNull().orEmpty()
+                val url = vObj["url"].asStringOrNull().orEmpty()
                 if (url.isNotBlank() && contentType.contains("mp4", ignoreCase = true)) {
-                    val bitrate = vObj["bitrate"]?.jsonPrimitive?.longOrNull
+                    val bitrate = vObj["bitrate"].asLongOrNull()
                     val (w, h) = extractDimensionsFromUrl(url) ?: (defaultWidth to defaultHeight)
                     mp4Items += VideoVariant(
                         id = "x_${mediaIdx}_$vIdx",
@@ -173,7 +173,7 @@ class XVideoResolver(
             }
 
             if (mp4Items.isEmpty()) {
-                val directUrl = videoObj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val directUrl = videoObj["url"].asStringOrNull().orEmpty()
                 if (directUrl.isNotBlank()) {
                     val (w, h) = extractDimensionsFromUrl(directUrl) ?: (defaultWidth to defaultHeight)
                     mp4Items += VideoVariant(
@@ -214,10 +214,11 @@ class XVideoResolver(
     }
 
     internal fun parseVxTwitterJson(rawBody: String, sourceUrl: String): VideoInfo {
-        val root = json.parseToJsonElement(rawBody).jsonObject
-        val mediaExtended = root["media_extended"]?.jsonArray.orEmpty()
-        val videoEntries = mediaExtended.map { it.jsonObject }.filter {
-            val type = it["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val root = json.parseToJsonElement(rawBody).asObjectOrNull()
+            ?: throw ResolverException("VxTwitter 返回了无效响应")
+        val mediaExtended = root["media_extended"].asArrayOrEmpty()
+        val videoEntries = mediaExtended.mapNotNull { it.asObjectOrNull() }.filter {
+            val type = it["type"].asStringOrNull().orEmpty()
             type == "video" || type == "gif"
         }
 
@@ -225,17 +226,17 @@ class XVideoResolver(
             throw ResolverException("该 X 推文中未检测到视频")
         }
 
-        val authorName = root["user_name"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "X 用户" }
-        val screenName = root["user_screen_name"]?.jsonPrimitive?.contentOrNull
-        val text = root["text"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val authorName = root["user_name"].asStringOrNull().orEmpty().ifBlank { "X 用户" }
+        val screenName = root["user_screen_name"].asStringOrNull()
+        val text = root["text"].asStringOrNull().orEmpty().trim()
         val title = text.ifBlank { "${authorName} 的 X 视频" }
         val multiVideo = videoEntries.size > 1
 
         val variants = videoEntries.mapIndexedNotNull { idx, item ->
-            val url = item["url"]?.jsonPrimitive?.contentOrNull ?: return@mapIndexedNotNull null
-            val sizeObj = item["size"]?.jsonObject
-            val w = sizeObj?.get("width")?.jsonPrimitive?.intOrNull
-            val h = sizeObj?.get("height")?.jsonPrimitive?.intOrNull
+            val url = item["url"].asStringOrNull() ?: return@mapIndexedNotNull null
+            val sizeObj = item["size"].asObjectOrNull()
+            val w = sizeObj?.get("width").asIntOrNull()
+            val h = sizeObj?.get("height").asIntOrNull()
             VideoVariant(
                 id = "vx_$idx",
                 label = buildQualityLabel(idx, multiVideo, w, h, null),
@@ -246,8 +247,8 @@ class XVideoResolver(
             )
         }
 
-        val thumb = videoEntries.firstOrNull()?.get("thumbnail_url")?.jsonPrimitive?.contentOrNull
-        val durationMs = videoEntries.firstOrNull()?.get("duration_millis")?.jsonPrimitive?.longOrNull
+        val thumb = videoEntries.firstOrNull()?.get("thumbnail_url").asStringOrNull()
+        val durationMs = videoEntries.firstOrNull()?.get("duration_millis").asLongOrNull()
 
         return VideoInfo(
             platform = Platform.X,

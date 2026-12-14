@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag name (e.g. v1.0.0)"
+        description: "Release tag name (e.g. v1.0.2)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.2"
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ jobs:
       - name: Build installable Android APK
         run: gradle assembleDebug --stacktrace
 
-      - name: Prepare Release APK asset
+      - name: Prepare Release APK asset and notes
         id: prepare
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -51,6 +51,30 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "${APK_NAME}"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+          python3 - "${TAG_NAME}" << 'EOF'
+          import pathlib, re, sys
+
+          tag = sys.argv[1]
+          changelog = pathlib.Path("CHANGELOG.md")
+          notes = ""
+          if changelog.exists():
+              text = changelog.read_text(encoding="utf-8")
+              pattern = rf"(?ms)^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+              m = re.search(pattern, text)
+              if m:
+                  notes = m.group(1).strip().rstrip("-").strip()
+
+          if not notes:
+              notes = f"## ClipVault {tag}\n\n请下载下方附件中的 `{tag}` APK 安装包。"
+          else:
+              notes = f"## ClipVault {tag}\n\n{notes}"
+
+          pathlib.Path("release_notes.md").write_text(notes + "\n", encoding="utf-8")
+          print("--- Release Notes Preview ---")
+          print(notes)
+          EOF
+
           ls -lh "${APK_NAME}"
 
       - name: Upload APK workflow artifact
@@ -64,18 +88,5 @@ jobs:
         with:
           tag_name: ${{ steps.prepare.outputs.tag_name }}
           name: "ClipVault ${{ steps.prepare.outputs.tag_name }}"
-          body: |
-            ## ClipVault ${{ steps.prepare.outputs.tag_name }}
-
-            支持解析并下载 **X (Twitter)**、**Instagram** 与 **哔哩哔哩 (Bilibili)** 公开视频至本地相册（`Movies/ClipVault`）。
-
-            ### 主要特性
-            - **三平台智能识别**：支持粘贴链接、纯 BV 号及 B站完整分享文案（含 `b23.tv` 短链与多P分集切换）
-            - **系统分享直达**：在 X / Instagram / B站 中点击「分享 → ClipVault」即可自动解析
-            - **相册直存**：Android 10+ 通过 `MediaStore` 直接保存到系统相册，支持实时下载进度与取消
-            - **下载记录 & 自定义解析服务**：支持按平台筛选历史记录，支持在设置中配置自托管解析服务提升 Instagram 稳定性
-
-            ### 安装说明
-            - 最低支持 **Android 8.0 (API 26)**
-            - 下载下方附件中的 `.apk` 文件后在手机上直接安装（首次安装需允许浏览器或文件管理器“安装未知应用”）
+          body_path: release_notes.md
           files: ${{ steps.prepare.outputs.apk_name }}

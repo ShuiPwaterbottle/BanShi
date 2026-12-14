@@ -223,7 +223,7 @@ class VideoResolversTest {
                     "quality": 64,
                     "accept_quality": [64],
                     "accept_description": ["高清 720P"],
-                    "durl": [{"size": 5242880, "url": "https://cdn.bilivideo.com/fallback720.mp4", "backup_url": []}]
+                    "durl": [{"size": 5242880, "url": "https://cdn.bilivideo.com/fallback720.mp4", "backup_url": null}]
                   }
                 }
                 """.trimIndent()
