@@ -164,7 +164,7 @@ class VideoDownloader(
         return "${prefix}_${sanitizedTitle}_$timestamp.mp4"
     }
 
-    private sealed interface OutputTarget {
+    private interface OutputTarget {
         val outputStream: OutputStream
         fun commit(): Uri
         fun abort()
