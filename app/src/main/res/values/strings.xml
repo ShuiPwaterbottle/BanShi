@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">ClipVault</string>
+    <string name="share_action_label">使用 ClipVault 解析下载</string>
+</resources>
