@@ -76,9 +76,15 @@ class VideoResolversTest {
     }
 
     @Test
-    fun `BilibiliVideoResolver parses view and progressive playurl with Referer header`() = runTest {
+    fun `BilibiliVideoResolver fetches spi cookie and parses view and playurl`() = runTest {
         val server = MockWebServer()
-        // 1. /x/web-interface/view
+        // 1. /x/frontend/finger/spi
+        server.enqueue(
+            MockResponse().setBody(
+                """{"code":0,"data":{"b_3":"TEST_BUVID3","b_4":"TEST_BUVID4"}}"""
+            )
+        )
+        // 2. /x/web-interface/view
         server.enqueue(
             MockResponse().setBody(
                 """
@@ -99,7 +105,7 @@ class VideoResolversTest {
                 """.trimIndent()
             )
         )
-        // 2. Primary qn=80 playurl
+        // 3. Primary qn=80 playurl
         server.enqueue(
             MockResponse().setBody(
                 """
@@ -121,7 +127,7 @@ class VideoResolversTest {
                 """.trimIndent()
             )
         )
-        // 3. Secondary qn=32 playurl
+        // 4. Secondary qn=32 playurl
         server.enqueue(
             MockResponse().setBody(
                 """
@@ -167,6 +173,83 @@ class VideoResolversTest {
             assertEquals(2, info.variants.size)
             assertEquals(BilibiliVideoResolver.BILIBILI_REFERER, info.variants[0].requestHeaders["Referer"])
             assertEquals(listOf("https://backup.bilivideo.com/720p.mp4"), info.variants[0].backupUrls)
+
+            // Verify spi was fetched and Cookie header attached to /view
+            server.takeRequest() // spi
+            val viewReq = server.takeRequest()
+            assertEquals("buvid3=TEST_BUVID3; buvid4=TEST_BUVID4", viewReq.getHeader("Cookie"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `BilibiliVideoResolver falls back to pagelist when view returns HTTP 412`() = runTest {
+        val server = MockWebServer()
+        // 1. initial spi
+        server.enqueue(MockResponse().setBody("""{"code":0,"data":{"b_3":"B3_1","b_4":"B4_1"}}"""))
+        // 2. first /view -> 412
+        server.enqueue(MockResponse().setResponseCode(412).setBody("""{"code":-412,"message":"request was banned"}"""))
+        // 3. refreshed spi
+        server.enqueue(MockResponse().setBody("""{"code":0,"data":{"b_3":"B3_2","b_4":"B4_2"}}"""))
+        // 4. retry /view -> still 412
+        server.enqueue(MockResponse().setResponseCode(412).setBody("""{"code":-412,"message":"request was banned"}"""))
+        // 5. fallback /x/player/pagelist -> 200
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "code": 0,
+                  "data": [
+                    {
+                      "cid": 999888,
+                      "page": 1,
+                      "part": "412降级恢复测试视频",
+                      "duration": 120,
+                      "first_frame": "http://i1.hdslb.com/bfs/storyff/frame.jpg"
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        // 6. primary playurl
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "code": 0,
+                  "data": {
+                    "quality": 64,
+                    "accept_quality": [64],
+                    "accept_description": ["高清 720P"],
+                    "durl": [{"size": 5242880, "url": "https://cdn.bilivideo.com/fallback720.mp4", "backup_url": []}]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        // 7. secondary playurl
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.start()
+
+        try {
+            val baseUrl = server.url("").toString().trimEnd('/')
+            val resolver = BilibiliVideoResolver(client = OkHttpClient(), apiBase = baseUrl)
+            val link = ExtractedLink(
+                platform = Platform.BILIBILI,
+                originalUrl = "https://www.bilibili.com/video/BV19WyAzbEVH",
+                normalizedUrl = "https://www.bilibili.com/video/BV19WyAzbEVH",
+                contentId = "BV19WyAzbEVH",
+                pageIndex = 1
+            )
+
+            val result = resolver.resolve(link, AppSettings())
+            assertTrue(result.isSuccess)
+            val info = result.getOrThrow()
+            assertEquals("412降级恢复测试视频", info.title)
+            assertEquals("https://i1.hdslb.com/bfs/storyff/frame.jpg", info.thumbnailUrl)
+            assertEquals("https://cdn.bilivideo.com/fallback720.mp4", info.variants.first().downloadUrl)
         } finally {
             server.shutdown()
         }

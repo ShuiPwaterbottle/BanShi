@@ -23,8 +23,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Resolves publicly accessible, free Bilibili videos (BV/AV links and b23.tv short links)
- * using Bilibili's public web-interface view & progressive HTML5 playurl endpoints.
+ * Resolves publicly accessible, free Bilibili videos (BV/AV links, b23.tv, bili2233.cn)
+ * using Bilibili's public anonymous session (/x/frontend/finger/spi), web-interface view
+ * (with /x/player/pagelist fallback on HTTP 412), and progressive HTML5 playurl endpoints.
  * Does not bypass VIP/paid restrictions or DRM.
  */
 class BilibiliVideoResolver(
@@ -35,6 +36,7 @@ class BilibiliVideoResolver(
 
     companion object {
         const val BILIBILI_REFERER = "https://www.bilibili.com/"
+        const val BILIBILI_ORIGIN = "https://www.bilibili.com"
 
         private val qualityNameFallback = mapOf(
             116 to "1080P 60帧",
@@ -53,17 +55,19 @@ class BilibiliVideoResolver(
         )
     }
 
+    @Volatile
+    private var cachedSessionCookie: String? = null
+
     override suspend fun resolve(link: ExtractedLink, settings: AppSettings): Result<VideoInfo> {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val resolvedLink = if (link.contentId == null) {
-                    val expanded = resolveFinalUrl(
+                    val expanded = resolveRedirectLocation(
                         client = client,
-                        url = link.originalUrl,
-                        extraHeaders = mapOf("Referer" to BILIBILI_REFERER)
+                        url = link.originalUrl
                     )
                     UrlExtractor.parseSingleUrl(expanded)
-                        ?: throw ResolverException("无法从 b23.tv 短链接识别有效的 B站视频（暂仅支持普通投稿视频 BV/AV）")
+                        ?: throw ResolverException("无法从短链接识别有效的 B站视频（请确认链接有效且为普通投稿视频）")
                 } else {
                     link
                 }
@@ -71,15 +75,8 @@ class BilibiliVideoResolver(
                 val contentId = resolvedLink.contentId
                     ?: throw ResolverException("未检测到有效的 B站 BV 号或 AV 号")
 
-                val viewQuery = if (contentId.startsWith("BV")) {
-                    "bvid=$contentId"
-                } else {
-                    val aidNum = contentId.removePrefix("av").removePrefix("AV")
-                    "aid=$aidNum"
-                }
-
-                val viewJson = fetchJson("$apiBase/x/web-interface/view?$viewQuery")
-                val meta = parseViewMetadata(viewJson, resolvedLink.pageIndex)
+                val cookie = getOrFetchSessionCookie()
+                val meta = fetchMetadataWithFallback(contentId, resolvedLink.pageIndex, cookie)
 
                 val preferredQn = when (settings.preferredQuality) {
                     QualityPreference.HIGHEST -> 80
@@ -89,21 +86,25 @@ class BilibiliVideoResolver(
 
                 val primaryVariant = fetchProgressiveVariant(
                     bvid = meta.bvid,
+                    aid = meta.aid,
                     cid = meta.selectedPage.cid,
                     qn = preferredQn,
-                    highQuality = preferredQn >= 64
+                    highQuality = preferredQn >= 64,
+                    cookie = cookie
                 )
 
                 val variants = mutableListOf(primaryVariant)
 
-                // Also offer a compact 360p/480p variant if primary returned high quality
+                // Offer a lower-bandwidth progressive variant when high quality was requested
                 if (preferredQn >= 64) {
                     runCatching {
                         fetchProgressiveVariant(
                             bvid = meta.bvid,
+                            aid = meta.aid,
                             cid = meta.selectedPage.cid,
                             qn = 32,
-                            highQuality = false
+                            highQuality = false,
+                            cookie = cookie
                         )
                     }.getOrNull()?.let { compact ->
                         if (compact.downloadUrl != primaryVariant.downloadUrl && compact.label != primaryVariant.label) {
@@ -118,10 +119,11 @@ class BilibiliVideoResolver(
                     meta.title
                 }
 
+                val canonicalId = meta.bvid ?: "av${meta.aid}"
                 val canonicalUrl = if (meta.selectedPage.page > 1) {
-                    "https://www.bilibili.com/video/${meta.bvid}?p=${meta.selectedPage.page}"
+                    "https://www.bilibili.com/video/$canonicalId?p=${meta.selectedPage.page}"
                 } else {
-                    "https://www.bilibili.com/video/${meta.bvid}"
+                    "https://www.bilibili.com/video/$canonicalId"
                 }
 
                 VideoInfo(
@@ -140,16 +142,85 @@ class BilibiliVideoResolver(
         }
     }
 
-    private fun fetchJson(url: String): JsonObject {
-        val request = Request.Builder()
+    private fun getOrFetchSessionCookie(forceRefresh: Boolean = false): String? {
+        if (!forceRefresh) {
+            cachedSessionCookie?.let { return it }
+        }
+        return runCatching {
+            val spiJson = fetchJson("$apiBase/x/frontend/finger/spi", cookie = null)
+            val data = spiJson["data"]?.jsonObject ?: return@runCatching null
+            val b3 = data["b_3"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val b4 = data["b_4"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val built = buildList {
+                if (b3.isNotBlank()) add("buvid3=$b3")
+                if (b4.isNotBlank()) add("buvid4=$b4")
+            }.joinToString("; ")
+            built.takeIf { it.isNotBlank() }?.also { cachedSessionCookie = it }
+        }.getOrNull()
+    }
+
+    private fun fetchMetadataWithFallback(
+        contentId: String,
+        requestedPage: Int,
+        initialCookie: String?
+    ): BilibiliViewMeta {
+        val isBvid = contentId.startsWith("BV")
+        val viewQuery = if (isBvid) {
+            "bvid=$contentId"
+        } else {
+            "aid=${contentId.removePrefix("av").removePrefix("AV")}"
+        }
+
+        val viewAttempt = runCatching {
+            val viewJson = fetchJson("$apiBase/x/web-interface/view?$viewQuery", cookie = initialCookie)
+            parseViewMetadata(viewJson, requestedPage)
+        }
+        if (viewAttempt.isSuccess) {
+            return viewAttempt.getOrThrow()
+        }
+
+        // Refresh anonymous buvid3 cookie once if view returned HTTP 412
+        val firstErr = viewAttempt.exceptionOrNull()
+        if (firstErr?.message?.contains("412") == true) {
+            val refreshedCookie = getOrFetchSessionCookie(forceRefresh = true)
+            if (!refreshedCookie.isNullOrBlank() && refreshedCookie != initialCookie) {
+                val retryAttempt = runCatching {
+                    val viewJson = fetchJson("$apiBase/x/web-interface/view?$viewQuery", cookie = refreshedCookie)
+                    parseViewMetadata(viewJson, requestedPage)
+                }
+                if (retryAttempt.isSuccess) {
+                    return retryAttempt.getOrThrow()
+                }
+            }
+        }
+
+        // Fallback to /x/player/pagelist which remains accessible even when /view returns 412
+        val pagelistAttempt = runCatching {
+            val pagelistJson = fetchJson("$apiBase/x/player/pagelist?$viewQuery", cookie = initialCookie)
+            parsePagelistMetadata(pagelistJson, contentId, requestedPage)
+        }
+        if (pagelistAttempt.isSuccess) {
+            return pagelistAttempt.getOrThrow()
+        }
+
+        throw firstErr ?: pagelistAttempt.exceptionOrNull()
+            ?: ResolverException("Bilibili 视频信息获取失败")
+    }
+
+    private fun fetchJson(url: String, cookie: String?): JsonObject {
+        val requestBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", HttpClientProvider.DESKTOP_USER_AGENT)
             .header("Referer", BILIBILI_REFERER)
-            .header("Accept", "application/json")
+            .header("Origin", BILIBILI_ORIGIN)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
             .get()
-            .build()
+        if (!cookie.isNullOrBlank()) {
+            requestBuilder.header("Cookie", cookie)
+        }
 
-        client.newCall(request).execute().use { response ->
+        client.newCall(requestBuilder.build()).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw ResolverException("Bilibili 接口请求失败 (HTTP ${response.code})")
@@ -159,7 +230,8 @@ class BilibiliVideoResolver(
     }
 
     internal data class BilibiliViewMeta(
-        val bvid: String,
+        val bvid: String?,
+        val aid: Long?,
         val title: String,
         val author: String,
         val coverUrl: String?,
@@ -175,6 +247,7 @@ class BilibiliVideoResolver(
             val friendly = when (code) {
                 -404, 62002 -> "视频不存在、已下架或仅限特定区域观看"
                 -403 -> "该视频需要登录或受权限限制，仅支持公开免费视频"
+                -412 -> "Bilibili 接口触发风控 (HTTP 412)"
                 else -> "B站视频信息获取失败（错误码 $code${if (msg.isNotBlank()) "：$msg" else ""}）"
             }
             throw ResolverException(friendly)
@@ -184,18 +257,14 @@ class BilibiliVideoResolver(
             ?: throw ResolverException("B站返回的视频信息为空")
 
         val bvid = data["bvid"]?.jsonPrimitive?.contentOrNull
-            ?: throw ResolverException("未能读取视频 BV 号")
-        val title = data["title"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "B站视频 $bvid" }
+        val aid = data["aid"]?.jsonPrimitive?.longOrNull
+        if (bvid.isNullOrBlank() && aid == null) {
+            throw ResolverException("未能读取视频 BV/AV 号")
+        }
+        val title = data["title"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "B站视频 ${bvid ?: aid}" }
         val author = data["owner"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
             .orEmpty().ifBlank { "UP主" }
-        val rawPic = data["pic"]?.jsonPrimitive?.contentOrNull
-        val coverUrl = rawPic?.let {
-            when {
-                it.startsWith("//") -> "https:$it"
-                it.startsWith("http://") -> it.replaceFirst("http://", "https://")
-                else -> it
-            }
-        }
+        val coverUrl = normalizeHttpsUrl(data["pic"]?.jsonPrimitive?.contentOrNull)
         val duration = data["duration"]?.jsonPrimitive?.intOrNull
 
         val pages = data["pages"]?.jsonArray.orEmpty().mapIndexedNotNull { idx, elem ->
@@ -223,6 +292,7 @@ class BilibiliVideoResolver(
 
         return BilibiliViewMeta(
             bvid = bvid,
+            aid = aid,
             title = title,
             author = author,
             coverUrl = coverUrl,
@@ -232,15 +302,67 @@ class BilibiliVideoResolver(
         )
     }
 
+    internal fun parsePagelistMetadata(
+        root: JsonObject,
+        contentId: String,
+        requestedPage: Int
+    ): BilibiliViewMeta {
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code != 0) {
+            throw ResolverException("B站分P列表获取失败（错误码 $code）")
+        }
+        val items = root["data"]?.jsonArray.orEmpty()
+        if (items.isEmpty()) {
+            throw ResolverException("未找到该 B站视频的分P信息")
+        }
+
+        var firstFrame: String? = null
+        val pages = items.mapIndexedNotNull { idx, elem ->
+            val pObj = elem.jsonObject
+            val cid = pObj["cid"]?.jsonPrimitive?.longOrNull ?: return@mapIndexedNotNull null
+            if (firstFrame == null) {
+                firstFrame = normalizeHttpsUrl(pObj["first_frame"]?.jsonPrimitive?.contentOrNull)
+            }
+            VideoPage(
+                page = pObj["page"]?.jsonPrimitive?.intOrNull ?: (idx + 1),
+                cid = cid,
+                title = pObj["part"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                durationSeconds = pObj["duration"]?.jsonPrimitive?.intOrNull ?: 0
+            )
+        }
+
+        if (pages.isEmpty()) {
+            throw ResolverException("未能解析出有效的视频 cid")
+        }
+
+        val selectedPage = pages.firstOrNull { it.page == requestedPage } ?: pages.first()
+        val isBvid = contentId.startsWith("BV")
+        val aid = if (!isBvid) contentId.removePrefix("av").removePrefix("AV").toLongOrNull() else null
+
+        return BilibiliViewMeta(
+            bvid = if (isBvid) contentId else null,
+            aid = aid,
+            title = selectedPage.title.ifBlank { "B站视频 $contentId" },
+            author = "Bilibili UP主",
+            coverUrl = firstFrame,
+            durationSeconds = selectedPage.durationSeconds.takeIf { it > 0 },
+            pages = pages,
+            selectedPage = selectedPage
+        )
+    }
+
     private fun fetchProgressiveVariant(
-        bvid: String,
+        bvid: String?,
+        aid: Long?,
         cid: Long,
         qn: Int,
-        highQuality: Boolean
+        highQuality: Boolean,
+        cookie: String?
     ): VideoVariant {
+        val idParam = if (!bvid.isNullOrBlank()) "bvid=$bvid" else "avid=$aid"
         val hqParam = if (highQuality) "&high_quality=1" else ""
-        val playUrl = "$apiBase/x/player/playurl?bvid=$bvid&cid=$cid&qn=$qn&fnval=1&platform=html5$hqParam"
-        val playJson = fetchJson(playUrl)
+        val playUrl = "$apiBase/x/player/playurl?$idParam&cid=$cid&qn=$qn&fnval=1&platform=html5$hqParam"
+        val playJson = fetchJson(playUrl, cookie = cookie)
         return parsePlayUrlVariant(playJson)
     }
 
@@ -290,5 +412,14 @@ class BilibiliVideoResolver(
                 "User-Agent" to HttpClientProvider.DESKTOP_USER_AGENT
             )
         )
+    }
+
+    private fun normalizeHttpsUrl(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return when {
+            raw.startsWith("//") -> "https:$raw"
+            raw.startsWith("http://") -> raw.replaceFirst("http://", "https://")
+            else -> raw
+        }
     }
 }
