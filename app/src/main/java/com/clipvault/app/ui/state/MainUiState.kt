@@ -3,6 +3,7 @@ package com.clipvault.app.ui.state
 import com.clipvault.app.data.download.DownloadProgress
 import com.clipvault.app.data.gif.GifConversionProgress
 import com.clipvault.app.data.gif.LocalVideoMetadata
+import com.clipvault.app.data.update.UpdateCheckState
 import com.clipvault.app.domain.model.AppSettings
 import com.clipvault.app.domain.model.DownloadRecord
 import com.clipvault.app.domain.model.ExtractedLink
@@ -39,6 +40,8 @@ data class MainUiState(
     val settings: AppSettings = AppSettings(),
     val isTestingCustomApi: Boolean = false,
     val customApiTestMessage: String? = null,
+    val updateState: UpdateCheckState = UpdateCheckState.Idle,
+    val showUpdateDialog: Boolean = false,
     val snackbarMessage: String? = null
 ) {
     val selectedVariant

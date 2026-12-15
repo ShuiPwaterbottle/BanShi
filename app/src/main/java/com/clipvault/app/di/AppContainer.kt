@@ -12,10 +12,16 @@ import com.clipvault.app.data.resolver.VideoResolver
 import com.clipvault.app.data.resolver.XVideoResolver
 import com.clipvault.app.data.storage.DownloadHistoryRepository
 import com.clipvault.app.data.storage.SettingsRepository
+import com.clipvault.app.data.update.AppUpdateChecker
 
 class AppContainer(appContext: Context) {
 
     val customApiResolver: CustomApiResolver = CustomApiResolver(
+        client = HttpClientProvider.apiClient,
+        json = HttpClientProvider.json
+    )
+
+    val appUpdateChecker: AppUpdateChecker = AppUpdateChecker(
         client = HttpClientProvider.apiClient,
         json = HttpClientProvider.json
     )

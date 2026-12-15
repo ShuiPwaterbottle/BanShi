@@ -351,4 +351,113 @@ class VideoResolversTest {
         assertEquals("reel_demo", info.title)
         assertEquals("https://my-api.local/stream/video.mp4", info.variants.first().downloadUrl)
     }
+
+    @Test
+    fun `CustomApiResolver parses rich metadata and X GIF fields`() {
+        val resolver = CustomApiResolver()
+        val link = ExtractedLink(
+            platform = Platform.X,
+            originalUrl = "https://x.com/cat_lover/status/123456",
+            normalizedUrl = "https://x.com/i/status/123456",
+            contentId = "123456"
+        )
+
+        val info = resolver.parseCustomResponse(
+            rawBody = """
+                {
+                  "status": "redirect",
+                  "url": "https://video.twimg.com/tweet_video/DemoGif.mp4",
+                  "filename": "Funny_Cat.mp4",
+                  "title": "Funny Cat Reaction",
+                  "author": "Cat Lover",
+                  "authorHandle": "@cat_lover",
+                  "thumbnail": "https://pbs.twimg.com/tweet_video_thumb/DemoGif.jpg",
+                  "duration": 4,
+                  "isGif": true,
+                  "width": 498,
+                  "height": 280,
+                  "qualityLabel": "280p GIF 源",
+                  "variants": [
+                    {
+                      "id": "cloud_0",
+                      "label": "280p GIF 源",
+                      "url": "https://video.twimg.com/tweet_video/DemoGif.mp4",
+                      "width": 498,
+                      "height": 280,
+                      "isGif": true
+                    }
+                  ]
+                }
+            """.trimIndent(),
+            link = link
+        )
+
+        assertEquals("Funny Cat Reaction", info.title)
+        assertEquals("Cat Lover", info.author)
+        assertEquals("@cat_lover", info.authorHandle)
+        assertEquals("https://pbs.twimg.com/tweet_video_thumb/DemoGif.jpg", info.thumbnailUrl)
+        assertEquals(4, info.durationSeconds)
+        assertEquals(MediaKind.GIF, info.mediaKind)
+        assertTrue(info.variants.first().isGif)
+        assertEquals("280p GIF 源", info.variants.first().label)
+    }
+
+    @Test
+    fun `CustomApiResolver parses Bilibili multi-variant DASH merge and pages`() {
+        val resolver = CustomApiResolver()
+        val link = ExtractedLink(
+            platform = Platform.BILIBILI,
+            originalUrl = "https://www.bilibili.com/video/BV19WyAzbEVH?p=2",
+            normalizedUrl = "https://www.bilibili.com/video/BV19WyAzbEVH?p=2",
+            contentId = "BV19WyAzbEVH",
+            pageIndex = 2
+        )
+
+        val info = resolver.parseCustomResponse(
+            rawBody = """
+                {
+                  "status": "tunnel",
+                  "url": "http://158.158.126.88/stream/tok1080",
+                  "filename": "demo.mp4",
+                  "title": "测试合集 [P2 第二集]",
+                  "author": "测试UP主",
+                  "thumbnail": "https://i0.hdslb.com/cover.jpg",
+                  "duration": 180,
+                  "isGif": false,
+                  "currentPage": 2,
+                  "pages": [
+                    {"page": 1, "cid": 1001, "title": "第一集", "duration": 90},
+                    {"page": 2, "cid": 1002, "title": "第二集", "duration": 180}
+                  ],
+                  "variants": [
+                    {"id": "bili_dash_80", "label": "1080P MP4 · 云端合并", "url": "http://158.158.126.88/stream/tok1080", "width": 1920, "height": 1080, "isGif": false},
+                    {"id": "bili_dash_64", "label": "720P MP4 · 云端合并", "url": "http://158.158.126.88/stream/tok720", "width": 1280, "height": 720, "isGif": false}
+                  ]
+                }
+            """.trimIndent(),
+            link = link
+        )
+
+        assertEquals("测试合集 [P2 第二集]", info.title)
+        assertEquals("测试UP主", info.author)
+        assertEquals(2, info.currentPage)
+        assertEquals(2, info.pages.size)
+        assertEquals(2, info.variants.size)
+        assertEquals("1080P MP4 · 云端合并", info.variants[0].label)
+        assertEquals(1080, info.variants[0].height)
+        assertEquals(MediaKind.VIDEO, info.mediaKind)
+    }
+
+    @Test
+    fun `CustomApiResolver derives cloud GIF endpoint cleanly`() {
+        assertEquals(
+            "http://158.158.126.88/r/secret/gif",
+            CustomApiResolver.buildCloudGifEndpoint("http://158.158.126.88/r/secret/")
+        )
+        assertEquals(
+            "https://api.example.com/gif",
+            CustomApiResolver.buildCloudGifEndpoint("https://api.example.com/resolve")
+        )
+        assertEquals(null, CustomApiResolver.buildCloudGifEndpoint("not-a-url"))
+    }
 }

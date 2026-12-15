@@ -15,5 +15,7 @@ data class AppSettings(
     val autoReadClipboardOnStart: Boolean = false,
     val preferredQuality: QualityPreference = QualityPreference.HIGHEST,
     val customResolverUrl: String = "",
-    val preferCustomResolver: Boolean = false
+    val preferCustomResolver: Boolean = false,
+    val preferCloudGif: Boolean = true,
+    val autoCheckUpdates: Boolean = true
 )

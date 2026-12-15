@@ -13,6 +13,8 @@ import com.clipvault.app.data.resolver.CustomApiResolver
 import com.clipvault.app.data.resolver.VideoResolver
 import com.clipvault.app.data.storage.DownloadHistoryRepository
 import com.clipvault.app.data.storage.SettingsRepository
+import com.clipvault.app.data.update.AppUpdateChecker
+import com.clipvault.app.data.update.UpdateCheckState
 import com.clipvault.app.di.AppContainer
 import com.clipvault.app.domain.model.DownloadRecord
 import com.clipvault.app.domain.model.MediaKind
@@ -37,7 +39,8 @@ class MainViewModel(
     private val videoDownloader: VideoDownloader,
     private val mp4ToGifConverter: Mp4ToGifConverter,
     private val historyRepository: DownloadHistoryRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val appUpdateChecker: AppUpdateChecker
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -47,6 +50,8 @@ class MainViewModel(
     private var downloadJob: Job? = null
     private var remoteGifJob: Job? = null
     private var localGifJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var hasAutoCheckedUpdates: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -57,6 +62,12 @@ class MainViewModel(
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
                 _uiState.update { it.copy(settings = settings) }
+                if (!hasAutoCheckedUpdates) {
+                    hasAutoCheckedUpdates = true
+                    if (settings.autoCheckUpdates) {
+                        checkForUpdates(userInitiated = false)
+                    }
+                }
             }
         }
     }
@@ -272,11 +283,23 @@ class MainViewModel(
             )
         }
 
+        val settings = _uiState.value.settings
+        val cloudGifEndpoint = if (settings.preferCloudGif && settings.customResolverUrl.isNotBlank()) {
+            CustomApiResolver.buildCloudGifEndpoint(settings.customResolverUrl)
+        } else {
+            null
+        }
+
         remoteGifJob?.cancel()
         _uiState.update { it.copy(downloadProgress = DownloadProgress.Idle) }
         remoteGifJob = viewModelScope.launch {
             try {
-                mp4ToGifConverter.downloadAndConvertRemoteToGif(video, variant, options).collect { progress ->
+                mp4ToGifConverter.downloadAndConvertRemoteToGif(
+                    videoInfo = video,
+                    variant = variant,
+                    options = options,
+                    cloudGifEndpoint = cloudGifEndpoint
+                ).collect { progress ->
                     _uiState.update { it.copy(remoteGifProgress = progress) }
                     when (progress) {
                         is GifConversionProgress.Completed -> {
@@ -510,6 +533,50 @@ class MainViewModel(
         }
     }
 
+    fun updatePreferCloudGif(prefer: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(preferCloudGif = prefer) }
+        }
+    }
+
+    fun updateAutoCheckUpdates(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(autoCheckUpdates = enabled) }
+        }
+    }
+
+    fun checkForUpdates(userInitiated: Boolean = true) {
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = viewModelScope.launch {
+            if (userInitiated) {
+                _uiState.update { it.copy(updateState = UpdateCheckState.Checking) }
+            }
+            val result = appUpdateChecker.checkForUpdate()
+            _uiState.update { state ->
+                when (result) {
+                    is UpdateCheckState.UpdateAvailable -> state.copy(
+                        updateState = result,
+                        showUpdateDialog = true
+                    )
+                    is UpdateCheckState.UpToDate -> state.copy(
+                        updateState = result,
+                        snackbarMessage = if (userInitiated) "当前已是最新版本 (v${result.currentVersion})" else state.snackbarMessage
+                    )
+                    is UpdateCheckState.Error -> if (userInitiated) {
+                        state.copy(updateState = result)
+                    } else {
+                        state
+                    }
+                    else -> state.copy(updateState = result)
+                }
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
     fun testCustomResolverConnection() {
         val url = _uiState.value.settings.customResolverUrl
         if (url.isBlank()) {
@@ -563,7 +630,8 @@ class MainViewModel(
                 videoDownloader = container.videoDownloader,
                 mp4ToGifConverter = container.mp4ToGifConverter,
                 historyRepository = container.historyRepository,
-                settingsRepository = container.settingsRepository
+                settingsRepository = container.settingsRepository,
+                appUpdateChecker = container.appUpdateChecker
             ) as T
         }
     }

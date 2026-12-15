@@ -26,8 +26,12 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.File
 import java.io.FileInputStream
@@ -124,9 +128,32 @@ class Mp4ToGifConverter(
     fun downloadAndConvertRemoteToGif(
         videoInfo: VideoInfo,
         variant: VideoVariant,
-        options: GifConversionOptions
+        options: GifConversionOptions,
+        cloudGifEndpoint: String? = null
     ): Flow<GifConversionProgress> = flow {
-        emit(GifConversionProgress.Preparing("正在下载视频源文件用于生成 GIF..."))
+        if (!cloudGifEndpoint.isNullOrBlank()) {
+            emit(GifConversionProgress.Preparing("正在通过云端 FFmpeg 生成高画质 GIF..."))
+            val cloudRecord = try {
+                downloadCloudGif(
+                    cloudGifEndpoint = cloudGifEndpoint,
+                    videoInfo = videoInfo,
+                    variant = variant,
+                    options = options
+                )
+            } catch (ce: CancellationException) {
+                emit(GifConversionProgress.Cancelled)
+                throw ce
+            } catch (_: Exception) {
+                null
+            }
+            if (cloudRecord != null) {
+                emit(GifConversionProgress.Completed(cloudRecord))
+                return@flow
+            }
+            emit(GifConversionProgress.Preparing("云端转 GIF 暂不可用，自动切换本机转码..."))
+        } else {
+            emit(GifConversionProgress.Preparing("正在下载视频源文件用于生成 GIF..."))
+        }
 
         val tempFile = File(context.cacheDir, "vidgif_src_${System.currentTimeMillis()}.mp4")
         try {
@@ -160,6 +187,115 @@ class Mp4ToGifConverter(
             runCatching { if (tempFile.exists()) tempFile.delete() }
         }
     }.flowOn(Dispatchers.IO)
+
+    private suspend fun downloadCloudGif(
+        cloudGifEndpoint: String,
+        videoInfo: VideoInfo,
+        variant: VideoVariant,
+        options: GifConversionOptions
+    ): DownloadRecord {
+        val fileName = buildSafeGifName(videoInfo.platform, videoInfo.title)
+        val startSec = (options.startMs / 1000.0).coerceAtLeast(0.0)
+        val durationSec = ((options.endMs - options.startMs) / 1000.0).coerceIn(0.5, 20.0)
+        val payload = buildJsonObject {
+            put("url", JsonPrimitive(variant.downloadUrl))
+            put("headers", buildJsonObject {
+                variant.requestHeaders.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
+            })
+            put("startSec", JsonPrimitive(startSec))
+            put("durationSec", JsonPrimitive(durationSec))
+            put("fps", JsonPrimitive(options.fps.coerceIn(5, 20)))
+            put("width", JsonPrimitive(options.targetWidth.coerceIn(160, 720)))
+            put("filename", JsonPrimitive(fileName))
+        }.toString()
+
+        val request = Request.Builder()
+            .url(cloudGifEndpoint)
+            .header("Accept", "image/gif, application/octet-stream")
+            .header("Content-Type", "application/json")
+            .header("User-Agent", HttpClientProvider.DEFAULT_USER_AGENT)
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+
+        var target: GifOutputTarget? = null
+        try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body
+                if (!response.isSuccessful || body == null) {
+                    throw IllegalStateException("云端 GIF 接口返回 HTTP ${response.code}")
+                }
+                val contentType = response.header("Content-Type").orEmpty()
+                if (!contentType.contains("gif", ignoreCase = true) &&
+                    !contentType.contains("octet-stream", ignoreCase = true)
+                ) {
+                    throw IllegalStateException("云端返回非 GIF 内容 ($contentType)")
+                }
+
+                target = createGifOutputTarget(fileName)
+                val counting = CountingOutputStream(target!!.outputStream)
+                val headerBuf = ByteArray(6)
+                var headerRead = 0
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+
+                body.byteStream().use { input ->
+                    while (headerRead < 6) {
+                        if (!currentCoroutineContext().isActive) {
+                            throw CancellationException("Cloud GIF cancelled")
+                        }
+                        val n = input.read(headerBuf, headerRead, 6 - headerRead)
+                        if (n == -1) break
+                        headerRead += n
+                    }
+                    if (headerRead < 6) {
+                        throw IllegalStateException("云端 GIF 数据头不完整")
+                    }
+                    val magic = String(headerBuf, 0, 6, Charsets.US_ASCII)
+                    if (magic != "GIF89a" && magic != "GIF87a") {
+                        throw IllegalStateException("云端返回数据不是有效 GIF")
+                    }
+
+                    counting.use { out ->
+                        out.write(headerBuf, 0, 6)
+                        while (true) {
+                            if (!currentCoroutineContext().isActive) {
+                                throw CancellationException("Cloud GIF cancelled")
+                            }
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            out.write(buffer, 0, read)
+                        }
+                        out.flush()
+                    }
+                }
+
+                if (counting.bytesWritten < 64L) {
+                    throw IllegalStateException("云端返回的 GIF 文件为空")
+                }
+
+                val savedUri = target!!.commit()
+                return DownloadRecord(
+                    id = UUID.randomUUID().toString(),
+                    platform = videoInfo.platform,
+                    title = videoInfo.title,
+                    author = videoInfo.author,
+                    sourceUrl = videoInfo.sourceUrl,
+                    thumbnailUrl = videoInfo.thumbnailUrl,
+                    qualityLabel = "云端高画质 GIF (${options.fps}fps)",
+                    fileName = fileName,
+                    contentUri = savedUri.toString(),
+                    fileSizeBytes = counting.bytesWritten,
+                    downloadedAtMillis = System.currentTimeMillis(),
+                    mimeType = "image/gif"
+                )
+            }
+        } catch (ce: CancellationException) {
+            target?.abort()
+            throw ce
+        } catch (e: Exception) {
+            target?.abort()
+            throw e
+        }
+    }
 
     private suspend fun convertSourceToGif(
         localFile: File?,

@@ -71,7 +71,8 @@ class MainActivity : ComponentActivity() {
                         runWithStoragePermission { viewModel.startLocalGifConversion() }
                     },
                     onOpenMedia = ::openLocalMedia,
-                    onShareMedia = ::shareLocalMedia
+                    onShareMedia = ::shareLocalMedia,
+                    onOpenUrl = ::openExternalUrl
                 )
             }
         }
@@ -153,6 +154,17 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent.createChooser(shareIntent, chooserTitle))
         }.onFailure {
             viewModel.showMessage("无法分享文件，请检查文件是否存在")
+        }
+    }
+
+    private fun openExternalUrl(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
+        runCatching {
+            startActivity(intent)
+        }.onFailure {
+            viewModel.showMessage("无法打开下载链接，请确认设备已安装浏览器")
         }
     }
 }

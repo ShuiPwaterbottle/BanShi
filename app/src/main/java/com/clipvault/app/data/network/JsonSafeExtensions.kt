@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
@@ -20,6 +21,9 @@ internal fun JsonElement?.asArrayOrEmpty(): List<JsonElement> = (this as? JsonAr
 
 internal fun JsonElement?.asStringOrNull(): String? =
     (this as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
+
+internal fun JsonElement?.asBooleanOrNull(): Boolean? =
+    (this as? JsonPrimitive)?.takeUnless { it is JsonNull }?.booleanOrNull
 
 internal fun JsonElement?.asIntOrNull(): Int? =
     (this as? JsonPrimitive)?.takeUnless { it is JsonNull }?.intOrNull

@@ -1,12 +1,21 @@
 package com.clipvault.app.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Gif
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -17,6 +26,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,8 +36,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.clipvault.app.BuildConfig
+import com.clipvault.app.data.update.UpdateCheckState
 import com.clipvault.app.domain.model.DownloadRecord
+import com.clipvault.app.ui.components.FormatUtils
 import com.clipvault.app.ui.viewmodel.MainViewModel
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
@@ -46,16 +60,73 @@ fun ClipVaultApp(
     onPickLocalVideo: () -> Unit,
     onRequestLocalGifConvert: () -> Unit,
     onOpenMedia: (DownloadRecord) -> Unit,
-    onShareMedia: (DownloadRecord) -> Unit
+    onShareMedia: (DownloadRecord) -> Unit,
+    onOpenUrl: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboardManager = LocalClipboardManager.current
+    val hasUpdate = uiState.updateState is UpdateCheckState.UpdateAvailable
 
     LaunchedEffect(uiState.snackbarMessage) {
         uiState.snackbarMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             viewModel.clearSnackbar()
+        }
+    }
+
+    if (uiState.showUpdateDialog) {
+        val available = uiState.updateState as? UpdateCheckState.UpdateAvailable
+        if (available != null) {
+            val release = available.release
+            val sizeSuffix = release.apkSizeBytes?.takeIf { it > 0 }?.let {
+                " (${FormatUtils.formatBytes(it)})"
+            }.orEmpty()
+            AlertDialog(
+                onDismissRequest = viewModel::dismissUpdateDialog,
+                title = { Text("发现新版本 ${release.tagName}") },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = "当前版本 v${BuildConfig.VERSION_NAME} → 最新版本 ${release.tagName}$sizeSuffix",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (release.changelog.isNotBlank()) {
+                            Text(
+                                text = release.changelog,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "下载完成后直接点击安装包即可无缝覆盖升级，历史记录与设置完整保留。",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.dismissUpdateDialog()
+                            onOpenUrl(release.apkDownloadUrl ?: release.htmlUrl)
+                        }
+                    ) {
+                        Text("立即下载 APK")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::dismissUpdateDialog) {
+                        Text("稍后再说")
+                    }
+                }
+            )
         }
     }
 
@@ -79,7 +150,15 @@ fun ClipVaultApp(
                     NavigationBarItem(
                         selected = uiState.selectedTabIndex == index,
                         onClick = { viewModel.selectTab(index) },
-                        icon = { Icon(imageVector = tab.icon, contentDescription = tab.label) },
+                        icon = {
+                            if (tab == AppTab.SETTINGS && hasUpdate) {
+                                BadgedBox(badge = { Badge() }) {
+                                    Icon(imageVector = tab.icon, contentDescription = tab.label)
+                                }
+                            } else {
+                                Icon(imageVector = tab.icon, contentDescription = tab.label)
+                            }
+                        },
                         label = { Text(tab.label) }
                     )
                 }
@@ -150,7 +229,11 @@ fun ClipVaultApp(
                         viewModel.showMessage("已保存自定义解析地址")
                     },
                     onPreferCustomResolverChange = viewModel::updatePreferCustomResolver,
+                    onPreferCloudGifChange = viewModel::updatePreferCloudGif,
                     onTestCustomResolver = viewModel::testCustomResolverConnection,
+                    onAutoCheckUpdatesChange = viewModel::updateAutoCheckUpdates,
+                    onCheckUpdatesClick = { viewModel.checkForUpdates(userInitiated = true) },
+                    onOpenUrl = onOpenUrl,
                     modifier = Modifier.padding(innerPadding)
                 )
             }

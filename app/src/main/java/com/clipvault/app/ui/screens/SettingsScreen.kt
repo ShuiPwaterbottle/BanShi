@@ -17,8 +17,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,8 +42,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.clipvault.app.BuildConfig
+import com.clipvault.app.data.update.UpdateCheckState
 import com.clipvault.app.domain.model.QualityPreference
+import com.clipvault.app.ui.components.FormatUtils
 import com.clipvault.app.ui.state.MainUiState
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -51,7 +59,11 @@ fun SettingsScreen(
     onPreferredQualityChange: (QualityPreference) -> Unit,
     onSaveCustomResolverUrl: (String) -> Unit,
     onPreferCustomResolverChange: (Boolean) -> Unit,
+    onPreferCloudGifChange: (Boolean) -> Unit,
     onTestCustomResolver: () -> Unit,
+    onAutoCheckUpdatesChange: (Boolean) -> Unit,
+    onCheckUpdatesClick: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -145,7 +157,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    text = "支持兼容 Cobalt JSON API 或自定义 yt-dlp 后端地址（如 http://192.168.0.101:9000/）。配置后可显著提升 Instagram 公开视频及多平台解析成功率。",
+                    text = "支持 VidGif 自托管云端服务及 Cobalt 兼容后端。搭配 VidGif 服务端可解锁完整元数据、X 动图联动、B站 1080P+ 音视频合并与云端 FFmpeg 高画质转 GIF。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -206,12 +218,177 @@ fun SettingsScreen(
                     )
                 }
 
+                HorizontalDivider()
+
                 SettingSwitchRow(
-                    title = "所有平台优先使用自定义解析",
-                    subtitle = "关闭时：Instagram 优先使用自定义服务，X 与 B站优先使用内置公开接口",
+                    title = "所有平台优先使用云端解析",
+                    subtitle = "开启后：X、Instagram、B站全部优先走自托管（支持 B站 1080P 合并与完整元数据）；关闭时仅 Instagram 优先走云端",
                     checked = settings.preferCustomResolver,
                     onCheckedChange = onPreferCustomResolverChange
                 )
+
+                HorizontalDivider()
+
+                SettingSwitchRow(
+                    title = "优先使用云端 FFmpeg 转 GIF",
+                    subtitle = "已配置自托管服务时，远程视频与 X 动图优先调用云端双遍调色板生成更细腻、更小体积的 GIF，不可用时自动回退本机转码",
+                    checked = settings.preferCloudGif,
+                    onCheckedChange = onPreferCloudGifChange
+                )
+            }
+        }
+
+        // App Updates (GitHub Releases)
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "应用版本与更新",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                SettingSwitchRow(
+                    title = "启动时自动检查更新",
+                    subtitle = "打开 VidGif 时自动检查 GitHub Releases 新版本，支持一键下载覆盖安装",
+                    checked = settings.autoCheckUpdates,
+                    onCheckedChange = onAutoCheckUpdatesChange
+                )
+
+                when (val update = uiState.updateState) {
+                    is UpdateCheckState.UpdateAvailable -> {
+                        val release = update.release
+                        val sizeText = release.apkSizeBytes?.takeIf { it > 0 }?.let {
+                            " · ${FormatUtils.formatBytes(it)}"
+                        }.orEmpty()
+                        Card(
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "发现新版本 ${release.tagName}$sizeText",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (release.changelog.isNotBlank()) {
+                                    Text(
+                                        text = release.changelog.take(220) +
+                                            if (release.changelog.length > 220) "..." else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            onOpenUrl(release.apkDownloadUrl ?: release.htmlUrl)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("下载 APK")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onOpenUrl(release.htmlUrl) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("查看更新说明")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    is UpdateCheckState.UpToDate -> {
+                        Text(
+                            text = "当前已是最新版本 (v${update.currentVersion})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    is UpdateCheckState.Error -> {
+                        Text(
+                            text = update.message,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    else -> Unit
+                }
+
+                OutlinedButton(
+                    onClick = onCheckUpdatesClick,
+                    enabled = uiState.updateState !is UpdateCheckState.Checking,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (uiState.updateState is UpdateCheckState.Checking) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("正在检查更新...")
+                    } else {
+                        Text("立即检查更新")
+                    }
+                }
             }
         }
 
