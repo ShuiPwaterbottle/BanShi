@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Gif
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -19,10 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -34,6 +32,7 @@ import com.clipvault.app.ui.viewmodel.MainViewModel
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
     DOWNLOAD("解析下载", Icons.Rounded.Download),
+    CONVERTER("MP4转GIF", Icons.Rounded.Gif),
     HISTORY("下载记录", Icons.Rounded.History),
     SETTINGS("设置", Icons.Rounded.Settings)
 }
@@ -42,14 +41,16 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
 @Composable
 fun ClipVaultApp(
     viewModel: MainViewModel,
-    onRequestDownload: () -> Unit,
-    onOpenVideo: (DownloadRecord) -> Unit,
-    onShareVideo: (DownloadRecord) -> Unit
+    onRequestDownloadMp4: () -> Unit,
+    onRequestSaveRemoteGif: () -> Unit,
+    onPickLocalVideo: () -> Unit,
+    onRequestLocalGifConvert: () -> Unit,
+    onOpenMedia: (DownloadRecord) -> Unit,
+    onShareMedia: (DownloadRecord) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboardManager = LocalClipboardManager.current
-    var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(uiState.snackbarMessage) {
         uiState.snackbarMessage?.let { msg ->
@@ -64,7 +65,7 @@ fun ClipVaultApp(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        text = "ClipVault",
+                        text = "VidGif",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -76,8 +77,8 @@ fun ClipVaultApp(
             NavigationBar {
                 AppTab.entries.forEachIndexed { index, tab ->
                     NavigationBarItem(
-                        selected = selectedTabIndex == index,
-                        onClick = { selectedTabIndex = index },
+                        selected = uiState.selectedTabIndex == index,
+                        onClick = { viewModel.selectTab(index) },
                         icon = { Icon(imageVector = tab.icon, contentDescription = tab.label) },
                         label = { Text(tab.label) }
                     )
@@ -85,7 +86,8 @@ fun ClipVaultApp(
             }
         }
     ) { innerPadding ->
-        when (AppTab.entries[selectedTabIndex]) {
+        val safeIndex = uiState.selectedTabIndex.coerceIn(0, AppTab.entries.lastIndex)
+        when (AppTab.entries[safeIndex]) {
             AppTab.DOWNLOAD -> {
                 DownloadScreen(
                     uiState = uiState,
@@ -94,11 +96,28 @@ fun ClipVaultApp(
                     onParseClick = { viewModel.parseCurrentLink() },
                     onSelectVariant = viewModel::selectVariant,
                     onSelectBilibiliPage = { page -> viewModel.parseCurrentLink(overridePage = page) },
-                    onStartDownload = onRequestDownload,
-                    onCancelDownload = viewModel::cancelDownload,
-                    onOpenDownloaded = onOpenVideo,
-                    onShareDownloaded = onShareVideo,
+                    onStartDownloadMp4 = onRequestDownloadMp4,
+                    onCancelDownloadMp4 = viewModel::cancelDownload,
+                    onStartSaveGif = onRequestSaveRemoteGif,
+                    onCancelSaveGif = viewModel::cancelRemoteGifSave,
+                    onOpenDownloaded = onOpenMedia,
+                    onShareDownloaded = onShareMedia,
                     onShowMessage = viewModel::showMessage,
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+
+            AppTab.CONVERTER -> {
+                GifConverterScreen(
+                    state = uiState.gifConverter,
+                    onPickLocalVideo = onPickLocalVideo,
+                    onRangeChange = viewModel::updateGifRange,
+                    onFpsChange = viewModel::updateGifFps,
+                    onWidthChange = viewModel::updateGifTargetWidth,
+                    onStartConvert = onRequestLocalGifConvert,
+                    onCancelConvert = viewModel::cancelLocalGifConversion,
+                    onOpenGif = onOpenMedia,
+                    onShareGif = onShareMedia,
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -107,8 +126,9 @@ fun ClipVaultApp(
                 HistoryScreen(
                     uiState = uiState,
                     onSelectFilter = viewModel::setHistoryFilter,
-                    onPlayRecord = onOpenVideo,
-                    onShareRecord = onShareVideo,
+                    onPlayRecord = onOpenMedia,
+                    onShareRecord = onShareMedia,
+                    onConvertRecordToGif = viewModel::openRecordInGifConverter,
                     onCopySourceUrl = { record ->
                         clipboardManager.setText(AnnotatedString(record.sourceUrl))
                         viewModel.showMessage("已复制原视频链接")

@@ -26,13 +26,25 @@ class MainActivity : ComponentActivity() {
         MainViewModel.Factory((application as ClipVaultApplication).container)
     }
 
+    private var pendingStorageAction: (() -> Unit)? = null
+
     private val legacyStoragePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val action = pendingStorageAction
+        pendingStorageAction = null
         if (granted) {
-            viewModel.startDownload()
+            action?.invoke()
         } else {
-            viewModel.showMessage("需要存储权限以将视频保存到公共相册目录")
+            viewModel.showMessage("需要存储权限以将视频或 GIF 保存到公共相册目录")
+        }
+    }
+
+    private val pickLocalVideoLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.selectLocalVideoForGif(uri)
         }
     }
 
@@ -46,9 +58,20 @@ class MainActivity : ComponentActivity() {
             ClipVaultTheme {
                 ClipVaultApp(
                     viewModel = viewModel,
-                    onRequestDownload = ::requestDownloadWithPermissionCheck,
-                    onOpenVideo = ::openLocalVideo,
-                    onShareVideo = ::shareLocalVideo
+                    onRequestDownloadMp4 = {
+                        runWithStoragePermission { viewModel.startDownload() }
+                    },
+                    onRequestSaveRemoteGif = {
+                        runWithStoragePermission { viewModel.startRemoteGifSave() }
+                    },
+                    onPickLocalVideo = {
+                        pickLocalVideoLauncher.launch("video/*")
+                    },
+                    onRequestLocalGifConvert = {
+                        runWithStoragePermission { viewModel.startLocalGifConversion() }
+                    },
+                    onOpenMedia = ::openLocalMedia,
+                    onShareMedia = ::shareLocalMedia
                 )
             }
         }
@@ -87,44 +110,49 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestDownloadWithPermissionCheck() {
+    private fun runWithStoragePermission(action: () -> Unit) {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
+                pendingStorageAction = action
                 legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 return
             }
         }
-        viewModel.startDownload()
+        action()
     }
 
-    private fun openLocalVideo(record: DownloadRecord) {
+    private fun openLocalMedia(record: DownloadRecord) {
         val uri = Uri.parse(record.contentUri)
+        val mime = record.mimeType.ifBlank { if (record.isGif) "image/gif" else "video/mp4" }
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "video/mp4")
+            setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         runCatching {
-            startActivity(Intent.createChooser(viewIntent, "选择视频播放器"))
+            val chooserTitle = if (record.isGif) "选择查看 GIF 的应用" else "选择视频播放器"
+            startActivity(Intent.createChooser(viewIntent, chooserTitle))
         }.onFailure {
-            viewModel.showMessage("无法打开视频，文件可能已被移动或删除")
+            viewModel.showMessage("无法打开文件，可能已被移动或删除")
         }
     }
 
-    private fun shareLocalVideo(record: DownloadRecord) {
+    private fun shareLocalMedia(record: DownloadRecord) {
         val uri = Uri.parse(record.contentUri)
+        val mime = record.mimeType.ifBlank { if (record.isGif) "image/gif" else "video/mp4" }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "video/mp4"
+            type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         runCatching {
-            startActivity(Intent.createChooser(shareIntent, "分享视频文件"))
+            val chooserTitle = if (record.isGif) "分享 GIF 动图" else "分享视频文件"
+            startActivity(Intent.createChooser(shareIntent, chooserTitle))
         }.onFailure {
-            viewModel.showMessage("无法分享视频，请检查文件是否存在")
+            viewModel.showMessage("无法分享文件，请检查文件是否存在")
         }
     }
 }

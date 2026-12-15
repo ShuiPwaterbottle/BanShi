@@ -14,5 +14,10 @@ data class DownloadRecord(
     val fileName: String,
     val contentUri: String,
     val fileSizeBytes: Long,
-    val downloadedAtMillis: Long
-)
+    val downloadedAtMillis: Long,
+    val mimeType: String = "video/mp4"
+) {
+    val isGif: Boolean
+        get() = mimeType.equals("image/gif", ignoreCase = true) ||
+            fileName.endsWith(".gif", ignoreCase = true)
+}

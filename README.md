@@ -1,6 +1,6 @@
-# ClipVault — Android 多平台视频链接解析下载应用
+# VidGif — Android 多平台视频与 GIF 动图解析转换应用
 
-ClipVault 是一款基于 **Kotlin + Jetpack Compose + Material 3** 构建的现代 Android 视频解析与本地下载工具，支持 **X (Twitter)**、**Instagram** 和 **哔哩哔哩 (Bilibili)** 的公开视频链接解析，并直接保存至系统相册（`Movies/ClipVault`）。
+VidGif（原名 ClipVault）是一款基于 **Kotlin + Jetpack Compose + Material 3** 构建的现代 Android 视频下载与 GIF 动图工具，支持 **X (Twitter)**、**Instagram** 和 **哔哩哔哩 (Bilibili)** 的公开视频与 X GIF 动图解析保存，并内置纯离线 **MP4 转 GIF** 转换器。
 
 ---
 

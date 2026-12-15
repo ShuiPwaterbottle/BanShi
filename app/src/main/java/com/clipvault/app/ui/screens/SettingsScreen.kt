@@ -92,7 +92,7 @@ fun SettingsScreen(
 
                 SettingSwitchRow(
                     title = "系统分享自动解析",
-                    subtitle = "从 X、Instagram、B站 分享链接到本应用时立即开始解析",
+                    subtitle = "从 X、Instagram、B站 分享链接到 VidGif 时立即开始解析",
                     checked = settings.autoParseSharedLink,
                     onCheckedChange = onAutoParseSharedChange
                 )
@@ -145,7 +145,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    text = "支持兼容 Cobalt JSON API 或自定义 yt-dlp 后端地址（如 http://192.168.1.10:9000/）。配置后可显著提升 Instagram 公开视频及多平台解析成功率。",
+                    text = "支持兼容 Cobalt JSON API 或自定义 yt-dlp 后端地址（如 http://192.168.0.101:9000/）。配置后可显著提升 Instagram 公开视频及多平台解析成功率。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -239,7 +239,7 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "保存目录：系统相册 / Movies / ClipVault",
+                        text = "保存目录：视频 Movies/VidGif · 动图 Pictures/VidGif",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -253,7 +253,7 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "合规与版权声明：ClipVault 仅用于个人合法离线保存公开可访问的视频内容，不绕过任何付费墙、私密账号或 DRM 保护。请尊重创作者版权并遵守各平台服务条款。",
+                        text = "合规与版权声明：VidGif 仅用于个人合法离线保存公开可访问的视频/动图内容，不绕过任何付费墙、私密账号或 DRM 保护。请尊重创作者版权并遵守各平台服务条款。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

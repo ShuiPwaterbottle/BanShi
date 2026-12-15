@@ -21,6 +21,7 @@ class CompositeVideoResolver(
             Platform.X -> xResolver
             Platform.INSTAGRAM -> instagramResolver
             Platform.BILIBILI -> bilibiliResolver
+            Platform.LOCAL -> return Result.failure(ResolverException("本地文件请直接在「MP4 转 GIF」页处理"))
         }
 
         val hasCustomEndpoint = settings.customResolverUrl.isNotBlank()

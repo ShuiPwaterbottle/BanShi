@@ -1,5 +1,13 @@
 package com.clipvault.app.domain.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class MediaKind(val displayLabel: String) {
+    VIDEO("视频"),
+    GIF("GIF 动图")
+}
+
 data class ExtractedLink(
     val platform: Platform,
     val originalUrl: String,
@@ -19,7 +27,8 @@ data class VideoVariant(
     val bitrate: Long? = null,
     val fileSizeBytes: Long? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
-    val mediaIndex: Int = 0
+    val mediaIndex: Int = 0,
+    val isGif: Boolean = false
 )
 
 data class VideoPage(
@@ -40,5 +49,6 @@ data class VideoInfo(
     val variants: List<VideoVariant>,
     val pages: List<VideoPage> = emptyList(),
     val currentPage: Int = 1,
-    val resolverSource: String = ""
+    val resolverSource: String = "",
+    val mediaKind: MediaKind = MediaKind.VIDEO
 )

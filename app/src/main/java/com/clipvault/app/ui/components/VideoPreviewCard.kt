@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Gif
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoLibrary
@@ -48,9 +49,11 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.clipvault.app.data.download.DownloadProgress
+import com.clipvault.app.data.gif.GifConversionProgress
 import com.clipvault.app.data.network.HttpClientProvider
 import com.clipvault.app.data.resolver.BilibiliVideoResolver
 import com.clipvault.app.domain.model.DownloadRecord
+import com.clipvault.app.domain.model.MediaKind
 import com.clipvault.app.domain.model.Platform
 import com.clipvault.app.domain.model.VideoInfo
 import com.clipvault.app.domain.model.VideoVariant
@@ -61,22 +64,29 @@ fun VideoPreviewCard(
     video: VideoInfo,
     selectedVariant: VideoVariant?,
     downloadProgress: DownloadProgress,
+    remoteGifProgress: GifConversionProgress,
     onSelectVariant: (String) -> Unit,
     onSelectBilibiliPage: (Int) -> Unit,
-    onStartDownload: () -> Unit,
-    onCancelDownload: () -> Unit,
+    onStartDownloadMp4: () -> Unit,
+    onCancelDownloadMp4: () -> Unit,
+    onStartSaveGif: () -> Unit,
+    onCancelSaveGif: () -> Unit,
     onOpenDownloaded: (DownloadRecord) -> Unit,
     onShareDownloaded: (DownloadRecord) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isGifSource = video.mediaKind == MediaKind.GIF || selectedVariant?.isGif == true
+    val isBusy = downloadProgress is DownloadProgress.Downloading ||
+        remoteGifProgress is GifConversionProgress.Preparing ||
+        remoteGifProgress is GifConversionProgress.Converting
 
     ElevatedCard(
         shape = RoundedCornerShape(20.dp),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Thumbnail with overlay badges
+            // Thumbnail with platform + media kind badges
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -110,12 +120,15 @@ fun VideoPreviewCard(
                     )
                 }
 
-                PlatformBadge(
-                    platform = video.platform,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(12.dp)
-                )
+                ) {
+                    PlatformBadge(platform = video.platform)
+                    MediaKindBadge(mediaKind = if (isGifSource) MediaKind.GIF else MediaKind.VIDEO)
+                }
 
                 FormatUtils.formatDuration(video.durationSeconds)?.let { duration ->
                     Text(
@@ -192,6 +205,7 @@ fun VideoPreviewCard(
                                             onSelectBilibiliPage(pageItem.page)
                                         }
                                     },
+                                    enabled = !isBusy,
                                     label = {
                                         Text(
                                             text = "P${pageItem.page} ${pageItem.title.take(12)}",
@@ -207,7 +221,7 @@ fun VideoPreviewCard(
                 // Quality / variant selector
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "选择清晰度 / 视频流",
+                        text = if (isGifSource) "已识别为动图（可存为 .gif 或原 MP4）" else "选择清晰度 / 视频流",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -222,7 +236,7 @@ fun VideoPreviewCard(
                             FilterChip(
                                 selected = variant.id == selectedVariant?.id,
                                 onClick = { onSelectVariant(variant.id) },
-                                enabled = downloadProgress !is DownloadProgress.Downloading,
+                                enabled = !isBusy,
                                 label = { Text("${variant.label}$sizeSuffix") }
                             )
                         }
@@ -231,16 +245,16 @@ fun VideoPreviewCard(
 
                 HorizontalDivider()
 
-                // Action / Progress area
-                when (downloadProgress) {
-                    is DownloadProgress.Downloading -> {
+                // Active progress or dual download controls
+                when {
+                    downloadProgress is DownloadProgress.Downloading -> {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "正在保存到本地相册...",
+                                    text = "正在保存视频到相册...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -275,7 +289,7 @@ fun VideoPreviewCard(
                             }
 
                             OutlinedButton(
-                                onClick = onCancelDownload,
+                                onClick = onCancelDownloadMp4,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(
@@ -289,81 +303,203 @@ fun VideoPreviewCard(
                         }
                     }
 
-                    is DownloadProgress.Completed -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    remoteGifProgress is GifConversionProgress.Preparing ||
+                        remoteGifProgress is GifConversionProgress.Converting -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            when (remoteGifProgress) {
+                                is GifConversionProgress.Preparing -> {
+                                    Text(
+                                        text = remoteGifProgress.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                    )
+                                }
+                                is GifConversionProgress.Converting -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "正在生成 GIF 动图...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        val pct = (remoteGifProgress.progressFraction * 100).toInt()
+                                        Text(
+                                            text = "帧 ${remoteGifProgress.currentFrame}/${remoteGifProgress.totalFrames} ($pct%)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { remoteGifProgress.progressFraction },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                    )
+                                }
+                                else -> Unit
+                            }
+
+                            OutlinedButton(
+                                onClick = onCancelSaveGif,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
+                                    imageVector = Icons.Rounded.Cancel,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Text(
-                                    text = "已保存：${downloadProgress.record.fileName} (${FormatUtils.formatBytes(downloadProgress.record.fileSizeBytes)})",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Button(
-                                    onClick = { onOpenDownloaded(downloadProgress.record) },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("立即播放")
-                                }
-                                FilledTonalButton(
-                                    onClick = { onShareDownloaded(downloadProgress.record) },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("分享文件")
-                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("取消生成 GIF")
                             }
                         }
                     }
 
                     else -> {
+                        val completedRecord = (remoteGifProgress as? GifConversionProgress.Completed)?.record
+                            ?: (downloadProgress as? DownloadProgress.Completed)?.record
+
+                        if (completedRecord != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "已保存：${completedRecord.fileName} (${FormatUtils.formatBytes(completedRecord.fileSizeBytes)})",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Button(
+                                        onClick = { onOpenDownloaded(completedRecord) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(if (completedRecord.isGif) "查看 GIF" else "立即播放")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onShareDownloaded(completedRecord) },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("分享文件")
+                                    }
+                                }
+                            }
+                        }
+
                         if (downloadProgress is DownloadProgress.Failed) {
                             Text(
-                                text = "下载出错：${downloadProgress.message}",
+                                text = "视频下载出错：${downloadProgress.message}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
-                        Button(
-                            onClick = onStartDownload,
-                            enabled = selectedVariant != null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        if (remoteGifProgress is GifConversionProgress.Failed) {
                             Text(
-                                text = "下载到本地相册 (${selectedVariant?.label ?: "MP4"})",
-                                fontWeight = FontWeight.SemiBold
+                                text = "GIF 转换出错：${remoteGifProgress.message}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
                             )
+                        }
+
+                        // Dual download buttons: GIF primary when X GIF detected, MP4 primary otherwise
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (isGifSource) {
+                                Button(
+                                    onClick = onStartSaveGif,
+                                    enabled = selectedVariant != null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Gif,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("保存为 GIF 动图 (.gif)", fontWeight = FontWeight.SemiBold)
+                                }
+                                FilledTonalButton(
+                                    onClick = onStartDownloadMp4,
+                                    enabled = selectedVariant != null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("同时可下载原视频 (MP4)")
+                                }
+                            } else {
+                                Button(
+                                    onClick = onStartDownloadMp4,
+                                    enabled = selectedVariant != null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "下载视频 (${selectedVariant?.label ?: "MP4"})",
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = onStartSaveGif,
+                                    enabled = selectedVariant != null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Gif,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("直接保存为 GIF 动图（默认前 12 秒）")
+                                }
+                            }
                         }
                     }
                 }

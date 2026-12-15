@@ -2,6 +2,7 @@ package com.clipvault.app.data.resolver
 
 import com.clipvault.app.domain.model.AppSettings
 import com.clipvault.app.domain.model.ExtractedLink
+import com.clipvault.app.domain.model.MediaKind
 import com.clipvault.app.domain.model.Platform
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
@@ -67,9 +68,64 @@ class VideoResolversTest {
             assertEquals("Sample X clip", info.title)
             assertEquals("@demo_creator", info.authorHandle)
             assertEquals(15, info.durationSeconds)
+            assertEquals(MediaKind.VIDEO, info.mediaKind)
             assertEquals(2, info.variants.size)
             assertEquals("720p MP4", info.variants[0].label)
             assertEquals("360p MP4", info.variants[1].label)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `XVideoResolver detects X animated GIF posts accurately`() = runTest {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "code": 200,
+                  "tweet": {
+                    "text": "Funny cat reaction",
+                    "author": { "name": "Cat Lover", "screen_name": "cat_lover" },
+                    "media": {
+                      "all": [
+                        {
+                          "type": "gif",
+                          "url": "https://video.twimg.com/tweet_video/AbCdEfG123.mp4",
+                          "thumbnail_url": "https://pbs.twimg.com/tweet_video_thumb/AbCdEfG123.jpg",
+                          "width": 498,
+                          "height": 280
+                        }
+                      ]
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        server.start()
+
+        try {
+            val baseUrl = server.url("").toString().trimEnd('/')
+            val resolver = XVideoResolver(
+                client = OkHttpClient(),
+                fxApiBase = baseUrl,
+                vxApiBase = baseUrl
+            )
+            val link = ExtractedLink(
+                platform = Platform.X,
+                originalUrl = "https://x.com/cat_lover/status/987654321",
+                normalizedUrl = "https://x.com/i/status/987654321",
+                contentId = "987654321"
+            )
+
+            val result = resolver.resolve(link, AppSettings())
+            assertTrue(result.isSuccess)
+            val info = result.getOrThrow()
+            assertEquals(MediaKind.GIF, info.mediaKind)
+            assertTrue(info.variants.first().isGif)
+            assertEquals("280p GIF 源", info.variants.first().label)
         } finally {
             server.shutdown()
         }

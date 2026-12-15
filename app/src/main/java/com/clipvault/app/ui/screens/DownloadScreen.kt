@@ -56,8 +56,10 @@ fun DownloadScreen(
     onParseClick: () -> Unit,
     onSelectVariant: (String) -> Unit,
     onSelectBilibiliPage: (Int) -> Unit,
-    onStartDownload: () -> Unit,
-    onCancelDownload: () -> Unit,
+    onStartDownloadMp4: () -> Unit,
+    onCancelDownloadMp4: () -> Unit,
+    onStartSaveGif: () -> Unit,
+    onCancelSaveGif: () -> Unit,
     onOpenDownloaded: (DownloadRecord) -> Unit,
     onShareDownloaded: (DownloadRecord) -> Unit,
     onShowMessage: (String) -> Unit,
@@ -77,11 +79,11 @@ fun DownloadScreen(
         // Hero header
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "视频链接解析下载",
+                text = "视频与 GIF 链接解析",
                 style = MaterialTheme.typography.headlineSmall
             )
             Text(
-                text = "复制视频链接或整段分享文案粘贴到下方，自动识别平台并保存到本地相册。",
+                text = "粘贴链接或完整分享文案，自动识别平台与 X 动图/视频类型，支持保存 MP4 或直接导出 GIF。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -109,7 +111,7 @@ fun DownloadScreen(
                 OutlinedTextField(
                     value = uiState.inputText,
                     onValueChange = onInputChanged,
-                    label = { Text("粘贴 X / Instagram / Bilibili 视频链接") },
+                    label = { Text("粘贴 X / Instagram / Bilibili 链接") },
                     placeholder = { Text("例如 https://x.com/... 或 【标题】https://b23.tv/...") },
                     leadingIcon = {
                         Icon(imageVector = Icons.Rounded.Link, contentDescription = null)
@@ -244,22 +246,25 @@ fun DownloadScreen(
             }
         }
 
-        // Parsed video preview card
+        // Parsed video/GIF preview card
         uiState.resolvedVideo?.let { video ->
             VideoPreviewCard(
                 video = video,
                 selectedVariant = uiState.selectedVariant,
                 downloadProgress = uiState.downloadProgress,
+                remoteGifProgress = uiState.remoteGifProgress,
                 onSelectVariant = onSelectVariant,
                 onSelectBilibiliPage = onSelectBilibiliPage,
-                onStartDownload = onStartDownload,
-                onCancelDownload = onCancelDownload,
+                onStartDownloadMp4 = onStartDownloadMp4,
+                onCancelDownloadMp4 = onCancelDownloadMp4,
+                onStartSaveGif = onStartSaveGif,
+                onCancelSaveGif = onCancelSaveGif,
                 onOpenDownloaded = onOpenDownloaded,
                 onShareDownloaded = onShareDownloaded
             )
         }
 
-        // Helpful tips card when no video parsed yet
+        // Helpful tips card when idle
         if (uiState.resolvedVideo == null && !uiState.isParsing) {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -284,9 +289,9 @@ fun DownloadScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "• 在 X、Instagram 或哔哩哔哩 App 中点击「分享」→ 选择「ClipVault」，即可自动填入并解析。\n" +
-                                "• 支持直接粘贴 B站完整分享文本（含标题与 b23.tv 短链）或 BV 号，支持多P分集切换。\n" +
-                                "• 仅支持公开可访问的视频；如需提高 Instagram 解析稳定性，可在「设置」中配置自托管解析服务。",
+                            text = "• 在 X、Instagram 或哔哩哔哩 App 中点击「分享」→ 选择「VidGif」，即可自动填入并解析。\n" +
+                                "• 识别到 X 的 GIF 动图时会自动标注「GIF 动图」，并同时提供保存 .gif 与原 MP4。\n" +
+                                "• 如需对长视频自定义起止时间转 GIF，请切换到下方「MP4转GIF」工具页。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

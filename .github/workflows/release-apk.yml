@@ -62,7 +62,7 @@ jobs:
           else
             TAG_NAME="${GITHUB_REF_NAME}"
           fi
-          APK_NAME="ClipVault-${TAG_NAME}.apk"
+          APK_NAME="VidGif-${TAG_NAME}.apk"
           cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
           rm -f "${GITHUB_WORKSPACE}/app/release.keystore"
 
@@ -86,9 +86,9 @@ jobs:
                   notes = m.group(1).strip().rstrip("-").strip()
 
           if not notes:
-              notes = f"## ClipVault {tag}\n\n请下载下方附件中的 `{tag}` APK 安装包。"
+              notes = f"## VidGif {tag}\n\n请下载下方附件中的 `{tag}` APK 安装包。"
           else:
-              notes = f"## ClipVault {tag}\n\n{notes}"
+              notes = f"## VidGif {tag}\n\n{notes}"
 
           pathlib.Path("release_notes.md").write_text(notes + "\n", encoding="utf-8")
           print("--- Release Notes Preview ---")
@@ -107,6 +107,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.prepare.outputs.tag_name }}
-          name: "ClipVault ${{ steps.prepare.outputs.tag_name }}"
+          name: "VidGif ${{ steps.prepare.outputs.tag_name }}"
           body_path: release_notes.md
           files: ${{ steps.prepare.outputs.apk_name }}

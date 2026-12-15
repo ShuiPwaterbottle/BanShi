@@ -12,8 +12,10 @@ val SurfaceContainerLight = Color(0xFFFFFFFF)
 val SurfaceDark = Color(0xFF0F172A)
 val SurfaceContainerDark = Color(0xFF1E293B)
 
-// Platform accent colors
+// Platform & media accent colors
 val PlatformXColor = Color(0xFF18181B)
 val PlatformXDarkColor = Color(0xFF3F3F46)
 val PlatformInstagramColor = Color(0xFFE1306C)
 val PlatformBilibiliColor = Color(0xFFFB7299)
+val PlatformLocalColor = Color(0xFF0D9488)
+val GifBadgeColor = Color(0xFF7C3AED)

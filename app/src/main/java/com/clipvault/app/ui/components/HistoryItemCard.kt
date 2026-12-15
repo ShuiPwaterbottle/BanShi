@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Gif
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoFile
@@ -37,6 +38,7 @@ import coil.request.ImageRequest
 import com.clipvault.app.data.network.HttpClientProvider
 import com.clipvault.app.data.resolver.BilibiliVideoResolver
 import com.clipvault.app.domain.model.DownloadRecord
+import com.clipvault.app.domain.model.MediaKind
 import com.clipvault.app.domain.model.Platform
 
 @Composable
@@ -44,6 +46,7 @@ fun HistoryItemCard(
     record: DownloadRecord,
     onPlay: () -> Unit,
     onShare: () -> Unit,
+    onConvertToGif: (() -> Unit)?,
     onCopySourceUrl: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -73,12 +76,15 @@ fun HistoryItemCard(
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!record.thumbnailUrl.isNullOrBlank()) {
+                    val imageData = record.thumbnailUrl?.takeIf { it.isNotBlank() }
+                        ?: if (record.isGif) record.contentUri else null
+
+                    if (imageData != null) {
                         val imageRequest = ImageRequest.Builder(context)
-                            .data(record.thumbnailUrl)
+                            .data(imageData)
                             .crossfade(true)
                             .apply {
-                                if (record.platform == Platform.BILIBILI) {
+                                if (record.platform == Platform.BILIBILI && record.thumbnailUrl != null) {
                                     addHeader("Referer", BilibiliVideoResolver.BILIBILI_REFERER)
                                     addHeader("User-Agent", HttpClientProvider.DESKTOP_USER_AGENT)
                                 }
@@ -92,9 +98,10 @@ fun HistoryItemCard(
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.VideoFile,
+                            imageVector = if (record.isGif) Icons.Rounded.Gif else Icons.Rounded.VideoFile,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                 }
@@ -107,6 +114,9 @@ fun HistoryItemCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         PlatformBadge(platform = record.platform, compact = true)
+                        if (record.isGif) {
+                            MediaKindBadge(mediaKind = MediaKind.GIF)
+                        }
                         Text(
                             text = record.qualityLabel,
                             style = MaterialTheme.typography.labelMedium,
@@ -143,21 +153,32 @@ fun HistoryItemCard(
                 IconButton(onClick = onPlay) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "播放视频",
+                        contentDescription = if (record.isGif) "查看 GIF" else "播放视频",
                         tint = MaterialTheme.colorScheme.primary
                     )
+                }
+                if (!record.isGif && onConvertToGif != null) {
+                    IconButton(onClick = onConvertToGif) {
+                        Icon(
+                            imageVector = Icons.Rounded.Gif,
+                            contentDescription = "转为 GIF",
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                 }
                 IconButton(onClick = onShare) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
-                        contentDescription = "分享视频"
+                        contentDescription = "分享文件"
                     )
                 }
-                IconButton(onClick = onCopySourceUrl) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "复制原链接"
-                    )
+                if (record.platform != Platform.LOCAL) {
+                    IconButton(onClick = onCopySourceUrl) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "复制原链接"
+                        )
+                    }
                 }
                 IconButton(onClick = onDelete) {
                     Icon(

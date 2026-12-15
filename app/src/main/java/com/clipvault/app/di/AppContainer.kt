@@ -2,6 +2,7 @@ package com.clipvault.app.di
 
 import android.content.Context
 import com.clipvault.app.data.download.VideoDownloader
+import com.clipvault.app.data.gif.Mp4ToGifConverter
 import com.clipvault.app.data.network.HttpClientProvider
 import com.clipvault.app.data.resolver.BilibiliVideoResolver
 import com.clipvault.app.data.resolver.CompositeVideoResolver
@@ -27,6 +28,11 @@ class AppContainer(appContext: Context) {
     )
 
     val videoDownloader: VideoDownloader = VideoDownloader(
+        context = appContext,
+        client = HttpClientProvider.downloadClient
+    )
+
+    val mp4ToGifConverter: Mp4ToGifConverter = Mp4ToGifConverter(
         context = appContext,
         client = HttpClientProvider.downloadClient
     )

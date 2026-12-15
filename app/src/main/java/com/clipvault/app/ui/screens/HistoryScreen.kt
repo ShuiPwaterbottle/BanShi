@@ -42,6 +42,7 @@ fun HistoryScreen(
     onSelectFilter: (Platform?) -> Unit,
     onPlayRecord: (DownloadRecord) -> Unit,
     onShareRecord: (DownloadRecord) -> Unit,
+    onConvertRecordToGif: (DownloadRecord) -> Unit,
     onCopySourceUrl: (DownloadRecord) -> Unit,
     onDeleteRecord: (String) -> Unit,
     onClearAll: () -> Unit,
@@ -61,11 +62,11 @@ fun HistoryScreen(
         ) {
             Column {
                 Text(
-                    text = "下载记录",
+                    text = "下载与转换记录",
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
-                    text = "共 ${uiState.historyRecords.size} 个本地视频记录（保存在 Movies/ClipVault）",
+                    text = "共 ${uiState.historyRecords.size} 条记录（Movies/VidGif 与 Pictures/VidGif）",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -123,12 +124,12 @@ fun HistoryScreen(
                         modifier = Modifier.size(56.dp)
                     )
                     Text(
-                        text = if (uiState.historyRecords.isEmpty()) "暂无下载记录" else "该平台下暂无下载记录",
+                        text = if (uiState.historyRecords.isEmpty()) "暂无下载记录" else "该分类下暂无记录",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "下载成功的视频会自动归档在这里并同步到系统相册",
+                        text = "下载成功的视频与生成的 GIF 会自动归档在这里",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                     )
@@ -145,6 +146,11 @@ fun HistoryScreen(
                         record = record,
                         onPlay = { onPlayRecord(record) },
                         onShare = { onShareRecord(record) },
+                        onConvertToGif = if (!record.isGif) {
+                            { onConvertRecordToGif(record) }
+                        } else {
+                            null
+                        },
                         onCopySourceUrl = { onCopySourceUrl(record) },
                         onDelete = { onDeleteRecord(record.id) }
                     )
@@ -156,8 +162,8 @@ fun HistoryScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            title = { Text("清空下载记录") },
-            text = { Text("仅清空应用内的下载历史列表，不会删除已保存到系统相册中的视频文件。") },
+            title = { Text("清空记录") },
+            text = { Text("仅清空应用内的记录列表，不会删除已保存到系统相册中的视频和 GIF 文件。") },
             confirmButton = {
                 TextButton(
                     onClick = {

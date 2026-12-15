@@ -9,6 +9,7 @@ import com.clipvault.app.data.network.asObjectOrNull
 import com.clipvault.app.data.network.asStringOrNull
 import com.clipvault.app.domain.model.AppSettings
 import com.clipvault.app.domain.model.ExtractedLink
+import com.clipvault.app.domain.model.MediaKind
 import com.clipvault.app.domain.model.Platform
 import com.clipvault.app.domain.model.VideoInfo
 import com.clipvault.app.domain.model.VideoVariant
@@ -16,6 +17,7 @@ import com.clipvault.app.domain.parser.UrlExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,8 +26,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Resolves public X (Twitter) video posts via public open-source embed JSON APIs
- * (FxTwitter primary, VxTwitter fallback). Does not bypass private/protected accounts.
+ * Resolves public X (Twitter) video and GIF posts via public open-source embed JSON APIs
+ * (FxTwitter primary, VxTwitter fallback). Automatically distinguishes X GIFs from videos
+ * via media type ("gif") and CDN path ("/tweet_video/").
  */
 class XVideoResolver(
     private val client: OkHttpClient = HttpClientProvider.apiClient,
@@ -62,7 +65,7 @@ class XVideoResolver(
 
                 throw fxResult.exceptionOrNull()
                     ?: vxResult.exceptionOrNull()
-                    ?: ResolverException("X 视频解析失败，请确认链接是否为公开视频推文")
+                    ?: ResolverException("X 视频/动图解析失败，请确认链接是否为公开推文")
             }
         }
     }
@@ -71,7 +74,7 @@ class XVideoResolver(
         val request = Request.Builder()
             .url("$fxApiBase/status/$tweetId")
             .header("Accept", "application/json")
-            .header("User-Agent", "ClipVault/1.0 (Android)")
+            .header("User-Agent", "VidGif/1.1 (Android)")
             .get()
             .build()
 
@@ -91,7 +94,7 @@ class XVideoResolver(
         val request = Request.Builder()
             .url("$vxApiBase/Twitter/status/$tweetId")
             .header("Accept", "application/json")
-            .header("User-Agent", "ClipVault/1.0 (Android)")
+            .header("User-Agent", "VidGif/1.1 (Android)")
             .get()
             .build()
 
@@ -104,25 +107,39 @@ class XVideoResolver(
         }
     }
 
+    private fun extractFxMediaEntries(tweet: JsonObject): List<JsonElement> {
+        val mediaObj = tweet["media"].asObjectOrNull() ?: return emptyList()
+        val fromVideos = mediaObj["videos"].asArrayOrEmpty()
+        if (fromVideos.isNotEmpty()) return fromVideos
+
+        // Some FxTwitter responses place animated GIFs under media.all with type == "gif"
+        return mediaObj["all"].asArrayOrEmpty().filter { elem ->
+            val type = elem.asObjectOrNull()?.get("type").asStringOrNull().orEmpty()
+            type.equals("video", ignoreCase = true) ||
+                type.equals("gif", ignoreCase = true) ||
+                type.equals("animated_gif", ignoreCase = true)
+        }
+    }
+
     internal fun parseFxTwitterJson(rawBody: String, sourceUrl: String): VideoInfo {
         val root = json.parseToJsonElement(rawBody).asObjectOrNull()
             ?: throw ResolverException("FxTwitter 返回了无效响应")
         val tweet = root["tweet"].asObjectOrNull()
             ?: throw ResolverException("未获取到推文详情，可能为私密推文或已删除")
 
-        val mainVideos = tweet["media"].asObjectOrNull()?.get("videos").asArrayOrEmpty()
+        val mainVideos = extractFxMediaEntries(tweet)
         val quotedTweet = tweet["quote"].asObjectOrNull()
         val targetTweet: JsonObject
         val videosArray = if (mainVideos.isNotEmpty()) {
             targetTweet = tweet
             mainVideos
         } else {
-            val quotedVideos = quotedTweet?.get("media").asObjectOrNull()?.get("videos").asArrayOrEmpty()
+            val quotedVideos = quotedTweet?.let { extractFxMediaEntries(it) }.orEmpty()
             if (quotedVideos.isNotEmpty() && quotedTweet != null) {
                 targetTweet = quotedTweet
                 quotedVideos
             } else {
-                throw ResolverException("该 X 推文中未检测到可下载的视频内容")
+                throw ResolverException("该 X 推文中未检测到可下载的视频或 GIF 动图")
             }
         }
 
@@ -130,15 +147,20 @@ class XVideoResolver(
         val authorName = authorObj?.get("name").asStringOrNull().orEmpty().ifBlank { "X 用户" }
         val screenName = authorObj?.get("screen_name").asStringOrNull()
         val text = targetTweet["text"].asStringOrNull().orEmpty().trim()
-        val title = text.ifBlank { "${authorName} 的 X 视频" }
 
         val variants = mutableListOf<VideoVariant>()
         var primaryThumb: String? = null
         var primaryDuration: Int? = null
+        var detectedGif = false
         val multiVideo = videosArray.size > 1
 
         videosArray.forEachIndexed { mediaIdx, videoElem ->
             val videoObj = videoElem.asObjectOrNull() ?: return@forEachIndexed
+            val itemType = videoObj["type"].asStringOrNull().orEmpty()
+            val topUrl = videoObj["url"].asStringOrNull().orEmpty()
+            val isItemGif = isGifMedia(itemType, topUrl)
+            if (isItemGif) detectedGif = true
+
             val thumb = videoObj["thumbnail_url"].asStringOrNull()
             if (primaryThumb == null && !thumb.isNullOrBlank()) {
                 primaryThumb = thumb
@@ -158,33 +180,34 @@ class XVideoResolver(
                 val contentType = vObj["content_type"].asStringOrNull().orEmpty()
                 val url = vObj["url"].asStringOrNull().orEmpty()
                 if (url.isNotBlank() && contentType.contains("mp4", ignoreCase = true)) {
+                    val variantIsGif = isItemGif || isGifMedia(itemType, url)
+                    if (variantIsGif) detectedGif = true
                     val bitrate = vObj["bitrate"].asLongOrNull()
                     val (w, h) = extractDimensionsFromUrl(url) ?: (defaultWidth to defaultHeight)
                     mp4Items += VideoVariant(
                         id = "x_${mediaIdx}_$vIdx",
-                        label = buildQualityLabel(mediaIdx, multiVideo, w, h, bitrate),
+                        label = buildQualityLabel(mediaIdx, multiVideo, w, h, bitrate, variantIsGif),
                         downloadUrl = url,
                         width = w,
                         height = h,
                         bitrate = bitrate,
-                        mediaIndex = mediaIdx
+                        mediaIndex = mediaIdx,
+                        isGif = variantIsGif
                     )
                 }
             }
 
-            if (mp4Items.isEmpty()) {
-                val directUrl = videoObj["url"].asStringOrNull().orEmpty()
-                if (directUrl.isNotBlank()) {
-                    val (w, h) = extractDimensionsFromUrl(directUrl) ?: (defaultWidth to defaultHeight)
-                    mp4Items += VideoVariant(
-                        id = "x_${mediaIdx}_direct",
-                        label = buildQualityLabel(mediaIdx, multiVideo, w, h, null),
-                        downloadUrl = directUrl,
-                        width = w,
-                        height = h,
-                        mediaIndex = mediaIdx
-                    )
-                }
+            if (mp4Items.isEmpty() && topUrl.isNotBlank()) {
+                val (w, h) = extractDimensionsFromUrl(topUrl) ?: (defaultWidth to defaultHeight)
+                mp4Items += VideoVariant(
+                    id = "x_${mediaIdx}_direct",
+                    label = buildQualityLabel(mediaIdx, multiVideo, w, h, null, isItemGif),
+                    downloadUrl = topUrl,
+                    width = w,
+                    height = h,
+                    mediaIndex = mediaIdx,
+                    isGif = isItemGif
+                )
             }
 
             val sortedUnique = mp4Items
@@ -197,8 +220,12 @@ class XVideoResolver(
         }
 
         if (variants.isEmpty()) {
-            throw ResolverException("未提取到有效的 X MP4 视频流")
+            throw ResolverException("未提取到有效的 X 视频或 GIF 流")
         }
+
+        val mediaKind = if (detectedGif && variants.all { it.isGif }) MediaKind.GIF else MediaKind.VIDEO
+        val fallbackLabel = if (mediaKind == MediaKind.GIF) "GIF 动图" else "视频"
+        val title = text.ifBlank { "${authorName} 的 X $fallbackLabel" }
 
         return VideoInfo(
             platform = Platform.X,
@@ -209,7 +236,8 @@ class XVideoResolver(
             thumbnailUrl = primaryThumb,
             durationSeconds = primaryDuration,
             variants = variants,
-            resolverSource = "FxTwitter 公开接口"
+            resolverSource = "FxTwitter 公开接口",
+            mediaKind = mediaKind
         )
     }
 
@@ -219,34 +247,42 @@ class XVideoResolver(
         val mediaExtended = root["media_extended"].asArrayOrEmpty()
         val videoEntries = mediaExtended.mapNotNull { it.asObjectOrNull() }.filter {
             val type = it["type"].asStringOrNull().orEmpty()
-            type == "video" || type == "gif"
+            type.equals("video", ignoreCase = true) ||
+                type.equals("gif", ignoreCase = true) ||
+                type.equals("animated_gif", ignoreCase = true)
         }
 
         if (videoEntries.isEmpty()) {
-            throw ResolverException("该 X 推文中未检测到视频")
+            throw ResolverException("该 X 推文中未检测到视频或 GIF")
         }
 
         val authorName = root["user_name"].asStringOrNull().orEmpty().ifBlank { "X 用户" }
         val screenName = root["user_screen_name"].asStringOrNull()
         val text = root["text"].asStringOrNull().orEmpty().trim()
-        val title = text.ifBlank { "${authorName} 的 X 视频" }
         val multiVideo = videoEntries.size > 1
 
         val variants = videoEntries.mapIndexedNotNull { idx, item ->
             val url = item["url"].asStringOrNull() ?: return@mapIndexedNotNull null
+            val type = item["type"].asStringOrNull().orEmpty()
+            val itemIsGif = isGifMedia(type, url)
             val sizeObj = item["size"].asObjectOrNull()
             val w = sizeObj?.get("width").asIntOrNull()
             val h = sizeObj?.get("height").asIntOrNull()
             VideoVariant(
                 id = "vx_$idx",
-                label = buildQualityLabel(idx, multiVideo, w, h, null),
+                label = buildQualityLabel(idx, multiVideo, w, h, null, itemIsGif),
                 downloadUrl = url,
                 width = w,
                 height = h,
-                mediaIndex = idx
+                mediaIndex = idx,
+                isGif = itemIsGif
             )
         }
 
+        val mediaKind = if (variants.isNotEmpty() && variants.all { it.isGif }) MediaKind.GIF else MediaKind.VIDEO
+        val title = text.ifBlank {
+            "${authorName} 的 X ${if (mediaKind == MediaKind.GIF) "GIF 动图" else "视频"}"
+        }
         val thumb = videoEntries.firstOrNull()?.get("thumbnail_url").asStringOrNull()
         val durationMs = videoEntries.firstOrNull()?.get("duration_millis").asLongOrNull()
 
@@ -259,8 +295,16 @@ class XVideoResolver(
             thumbnailUrl = thumb,
             durationSeconds = durationMs?.let { (it / 1000L).toInt() },
             variants = variants,
-            resolverSource = "VxTwitter 公开接口"
+            resolverSource = "VxTwitter 公开接口",
+            mediaKind = mediaKind
         )
+    }
+
+    private fun isGifMedia(type: String, url: String): Boolean {
+        if (type.equals("gif", ignoreCase = true) || type.equals("animated_gif", ignoreCase = true)) {
+            return true
+        }
+        return url.contains("/tweet_video/", ignoreCase = true)
     }
 
     private fun extractDimensionsFromUrl(url: String): Pair<Int?, Int?>? {
@@ -275,19 +319,26 @@ class XVideoResolver(
         multiVideo: Boolean,
         width: Int?,
         height: Int?,
-        bitrate: Long?
+        bitrate: Long?,
+        isGif: Boolean
     ): String {
-        val prefix = if (multiVideo) "视频 ${mediaIdx + 1} · " else ""
+        val prefix = if (multiVideo) {
+            if (isGif) "GIF ${mediaIdx + 1} · " else "视频 ${mediaIdx + 1} · "
+        } else {
+            ""
+        }
+        val suffix = if (isGif) "GIF 源" else "MP4"
         val qualityPart = when {
             width != null && height != null -> {
                 val shortSide = min(width, height)
-                "${shortSide}p MP4"
+                "${shortSide}p $suffix"
             }
             bitrate != null && bitrate > 0 -> {
                 val kbps = bitrate / 1000L
-                if (kbps >= 1000) String.format(Locale.US, "%.1f Mbps MP4", kbps / 1000.0) else "${kbps} kbps MP4"
+                if (kbps >= 1000) String.format(Locale.US, "%.1f Mbps %s", kbps / 1000.0, suffix)
+                else "${kbps} kbps $suffix"
             }
-            else -> "标准 MP4"
+            else -> if (isGif) "原画质 GIF 源" else "标准 MP4"
         }
         return "$prefix$qualityPart"
     }
