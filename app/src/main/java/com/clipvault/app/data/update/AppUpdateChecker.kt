@@ -32,7 +32,7 @@ sealed interface UpdateCheckState {
 }
 
 /**
- * Checks GitHub Releases API for newer VidGif APK builds.
+ * Checks GitHub Releases API for newer BanShi APK builds.
  */
 class AppUpdateChecker(
     private val client: OkHttpClient = HttpClientProvider.apiClient,
@@ -40,9 +40,9 @@ class AppUpdateChecker(
     private val latestReleaseApiUrl: String = DEFAULT_LATEST_RELEASE_API
 ) {
     companion object {
-        const val REPO_RELEASES_PAGE = "https://github.com/ShuiPwaterbottle/VidGif/releases"
+        const val REPO_RELEASES_PAGE = "https://github.com/ShuiPwaterbottle/BanShi/releases"
         const val DEFAULT_LATEST_RELEASE_API =
-            "https://api.github.com/repos/ShuiPwaterbottle/VidGif/releases/latest"
+            "https://api.github.com/repos/ShuiPwaterbottle/BanShi/releases/latest"
 
         internal fun normalizeVersion(raw: String): String =
             raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").trim()
@@ -76,7 +76,7 @@ class AppUpdateChecker(
             val request = Request.Builder()
                 .url(latestReleaseApiUrl)
                 .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "VidGif/$currentVersion (Android)")
+                .header("User-Agent", "BanShi/$currentVersion (Android)")
                 .get()
                 .build()
 
@@ -112,7 +112,7 @@ class AppUpdateChecker(
             )
         }
 
-        val releaseName = root["name"].asStringOrNull()?.trim().orEmpty().ifBlank { "VidGif $tagName" }
+        val releaseName = root["name"].asStringOrNull()?.trim().orEmpty().ifBlank { "BanShi $tagName" }
         val changelog = root["body"].asStringOrNull()?.trim().orEmpty()
         val htmlUrl = root["html_url"].asStringOrNull()?.trim().orEmpty().ifBlank { REPO_RELEASES_PAGE }
         val publishedAt = root["published_at"].asStringOrNull()?.trim()
@@ -120,7 +120,8 @@ class AppUpdateChecker(
         val assets = root["assets"].asArrayOrEmpty().mapNotNull { it.asObjectOrNull() }
         val apkAsset = assets.firstOrNull { asset ->
             val name = asset["name"].asStringOrNull().orEmpty()
-            name.endsWith(".apk", ignoreCase = true) && name.contains("VidGif", ignoreCase = true)
+            name.endsWith(".apk", ignoreCase = true) &&
+                (name.contains("BanShi", ignoreCase = true) || name.contains("VidGif", ignoreCase = true))
         } ?: assets.firstOrNull { asset ->
             asset["name"].asStringOrNull().orEmpty().endsWith(".apk", ignoreCase = true)
         }

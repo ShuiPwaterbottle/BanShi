@@ -289,7 +289,7 @@ fun DownloadScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "• 在 X、Instagram 或哔哩哔哩 App 中点击「分享」→ 选择「VidGif」，即可自动填入并解析。\n" +
+                            text = "• 在 X、Instagram 或哔哩哔哩 App 中点击「分享」→ 选择「BanShi」，即可自动填入并解析。\n" +
                                 "• 识别到 X 的 GIF 动图时会自动标注「GIF 动图」，并同时提供保存 .gif 与原 MP4。\n" +
                                 "• 如需对长视频自定义起止时间转 GIF，请切换到下方「MP4转GIF」工具页。",
                             style = MaterialTheme.typography.bodyMedium,

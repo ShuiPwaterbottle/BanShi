@@ -81,7 +81,7 @@ fun GifConverterScreen(
                 style = MaterialTheme.typography.headlineSmall
             )
             Text(
-                text = "选择本地 MP4 视频（或在「下载记录」中点 GIF 图标一键导入），自定义截取片段、帧率与尺寸，离线导出高清动图至相册 Pictures/VidGif。",
+                text = "选择本地 MP4 视频（或在「下载记录」中点 GIF 图标一键导入），自定义截取片段、帧率与尺寸，离线导出高清动图至相册 Pictures/BanShi。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

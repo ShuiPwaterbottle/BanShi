@@ -66,7 +66,7 @@ fun HistoryScreen(
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
-                    text = "共 ${uiState.historyRecords.size} 条记录（Movies/VidGif 与 Pictures/VidGif）",
+                    text = "共 ${uiState.historyRecords.size} 条记录（Movies/BanShi 与 Pictures/BanShi）",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

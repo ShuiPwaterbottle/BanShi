@@ -136,7 +136,7 @@ fun ClipVaultApp(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        text = "VidGif",
+                        text = "BanShi",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )

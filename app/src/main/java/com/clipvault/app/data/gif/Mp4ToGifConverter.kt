@@ -814,7 +814,7 @@ class Mp4ToGifConverter(
             Platform.X -> "x_gif"
             Platform.INSTAGRAM -> "ig_gif"
             Platform.BILIBILI -> "bili_gif"
-            Platform.LOCAL -> "vidgif"
+            Platform.LOCAL -> "banshi"
         }
         val sanitizedTitle = title
             .replace(Regex("""[\\/:*?"<>|\r\n\t]+"""), "_")
@@ -856,7 +856,7 @@ class Mp4ToGifConverter(
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/gif")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/VidGif")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/BanShi")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -886,12 +886,12 @@ class Mp4ToGifConverter(
             @Suppress("DEPRECATION")
             val publicPicturesDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                "VidGif"
+                "BanShi"
             )
             val targetDir = if (publicPicturesDir.exists() || publicPicturesDir.mkdirs()) {
                 publicPicturesDir
             } else {
-                File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "VidGif").apply {
+                File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "BanShi").apply {
                     mkdirs()
                 }
             }

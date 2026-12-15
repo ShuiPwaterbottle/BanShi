@@ -74,7 +74,7 @@ class XVideoResolver(
         val request = Request.Builder()
             .url("$fxApiBase/status/$tweetId")
             .header("Accept", "application/json")
-            .header("User-Agent", "VidGif/1.1 (Android)")
+            .header("User-Agent", "BanShi/1.3 (Android)")
             .get()
             .build()
 
@@ -94,7 +94,7 @@ class XVideoResolver(
         val request = Request.Builder()
             .url("$vxApiBase/Twitter/status/$tweetId")
             .header("Accept", "application/json")
-            .header("User-Agent", "VidGif/1.1 (Android)")
+            .header("User-Agent", "BanShi/1.3 (Android)")
             .get()
             .build()
 

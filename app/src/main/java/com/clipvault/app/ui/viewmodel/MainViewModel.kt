@@ -234,7 +234,7 @@ class MainViewModel(
                         is DownloadProgress.Completed -> {
                             historyRepository.addRecord(progress.record)
                             _uiState.update {
-                                it.copy(snackbarMessage = "视频已保存至相册 Movies/VidGif")
+                                it.copy(snackbarMessage = "视频已保存至相册 Movies/BanShi")
                             }
                         }
                         is DownloadProgress.Failed -> {
@@ -305,7 +305,7 @@ class MainViewModel(
                         is GifConversionProgress.Completed -> {
                             historyRepository.addRecord(progress.record)
                             _uiState.update {
-                                it.copy(snackbarMessage = "GIF 动图已保存至相册 Pictures/VidGif")
+                                it.copy(snackbarMessage = "GIF 动图已保存至相册 Pictures/BanShi")
                             }
                         }
                         is GifConversionProgress.Failed -> {
@@ -455,7 +455,7 @@ class MainViewModel(
                         is GifConversionProgress.Completed -> {
                             historyRepository.addRecord(progress.record)
                             _uiState.update {
-                                it.copy(snackbarMessage = "GIF 已保存至相册 Pictures/VidGif")
+                                it.copy(snackbarMessage = "GIF 已保存至相册 Pictures/BanShi")
                             }
                         }
                         is GifConversionProgress.Failed -> {

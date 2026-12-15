@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <external-path name="external_movies_banshi" path="Movies/BanShi/" />
+    <external-path name="external_pictures_banshi" path="Pictures/BanShi/" />
     <external-path name="external_movies_vidgif" path="Movies/VidGif/" />
     <external-path name="external_pictures_vidgif" path="Pictures/VidGif/" />
     <external-path name="external_movies_legacy" path="Movies/ClipVault/" />
+    <external-files-path name="app_movies_banshi" path="Movies/BanShi/" />
+    <external-files-path name="app_pictures_banshi" path="Pictures/BanShi/" />
     <external-files-path name="app_movies_vidgif" path="Movies/VidGif/" />
     <external-files-path name="app_pictures_vidgif" path="Pictures/VidGif/" />
     <cache-path name="cache" path="." />

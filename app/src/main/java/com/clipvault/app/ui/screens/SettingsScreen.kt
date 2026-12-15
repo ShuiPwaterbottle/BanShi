@@ -104,7 +104,7 @@ fun SettingsScreen(
 
                 SettingSwitchRow(
                     title = "系统分享自动解析",
-                    subtitle = "从 X、Instagram、B站 分享链接到 VidGif 时立即开始解析",
+                    subtitle = "从 X、Instagram、B站 分享链接到 BanShi 时立即开始解析",
                     checked = settings.autoParseSharedLink,
                     onCheckedChange = onAutoParseSharedChange
                 )
@@ -157,7 +157,7 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(
-                    text = "支持 VidGif 自托管云端服务及 Cobalt 兼容后端。搭配 VidGif 服务端可解锁完整元数据、X 动图联动、B站 1080P+ 音视频合并与云端 FFmpeg 高画质转 GIF。",
+                    text = "支持 BanShi 自托管云端服务及 Cobalt 兼容后端。搭配 BanShi 服务端可解锁完整元数据、X 动图联动、B站/IG 高清音视频合并与云端 FFmpeg 高画质转 GIF。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -281,7 +281,7 @@ fun SettingsScreen(
 
                 SettingSwitchRow(
                     title = "启动时自动检查更新",
-                    subtitle = "打开 VidGif 时自动检查 GitHub Releases 新版本，支持一键下载覆盖安装",
+                    subtitle = "打开 BanShi 时自动检查 GitHub Releases 新版本，支持一键下载覆盖安装",
                     checked = settings.autoCheckUpdates,
                     onCheckedChange = onAutoCheckUpdatesChange
                 )
@@ -416,7 +416,7 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "保存目录：视频 Movies/VidGif · 动图 Pictures/VidGif",
+                        text = "保存目录：视频 Movies/BanShi · 动图 Pictures/BanShi",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -430,7 +430,7 @@ fun SettingsScreen(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "合规与版权声明：VidGif 仅用于个人合法离线保存公开可访问的视频/动图内容，不绕过任何付费墙、私密账号或 DRM 保护。请尊重创作者版权并遵守各平台服务条款。",
+                        text = "合规与版权声明：BanShi 仅用于个人合法离线保存公开可访问的视频/动图内容，不绕过任何付费墙、私密账号或 DRM 保护。请尊重创作者版权并遵守各平台服务条款。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

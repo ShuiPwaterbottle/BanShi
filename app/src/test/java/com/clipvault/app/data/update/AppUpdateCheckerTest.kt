@@ -30,16 +30,16 @@ class AppUpdateCheckerTest {
             MockResponse().setBody(
                 """
                 {
-                  "tag_name": "v1.3.0",
-                  "name": "VidGif v1.3.0",
-                  "html_url": "https://github.com/ShuiPwaterbottle/VidGif/releases/tag/v1.3.0",
+                  "tag_name": "v1.4.0",
+                  "name": "BanShi v1.4.0",
+                  "html_url": "https://github.com/ShuiPwaterbottle/BanShi/releases/tag/v1.4.0",
                   "body": "### 新功能\n- 测试更新说明",
                   "published_at": "2026-12-20T00:00:00Z",
                   "assets": [
                     {
-                      "name": "VidGif-v1.3.0.apk",
+                      "name": "BanShi-v1.4.0.apk",
                       "size": 12582912,
-                      "browser_download_url": "https://github.com/ShuiPwaterbottle/VidGif/releases/download/v1.3.0/VidGif-v1.3.0.apk"
+                      "browser_download_url": "https://github.com/ShuiPwaterbottle/BanShi/releases/download/v1.4.0/BanShi-v1.4.0.apk"
                     }
                   ]
                 }
@@ -53,14 +53,14 @@ class AppUpdateCheckerTest {
                 client = OkHttpClient(),
                 latestReleaseApiUrl = server.url("/releases/latest").toString()
             )
-            val state = checker.checkForUpdate(currentVersion = "1.2.0")
+            val state = checker.checkForUpdate(currentVersion = "1.3.0")
             assertTrue(state is UpdateCheckState.UpdateAvailable)
             val release = (state as UpdateCheckState.UpdateAvailable).release
-            assertEquals("v1.3.0", release.tagName)
-            assertEquals("1.3.0", release.versionName)
+            assertEquals("v1.4.0", release.tagName)
+            assertEquals("1.4.0", release.versionName)
             assertEquals(12582912L, release.apkSizeBytes)
             assertEquals(
-                "https://github.com/ShuiPwaterbottle/VidGif/releases/download/v1.3.0/VidGif-v1.3.0.apk",
+                "https://github.com/ShuiPwaterbottle/BanShi/releases/download/v1.4.0/BanShi-v1.4.0.apk",
                 release.apkDownloadUrl
             )
         } finally {
@@ -75,9 +75,9 @@ class AppUpdateCheckerTest {
             MockResponse().setBody(
                 """
                 {
-                  "tag_name": "v1.2.0",
-                  "name": "VidGif v1.2.0",
-                  "html_url": "https://github.com/ShuiPwaterbottle/VidGif/releases/tag/v1.2.0",
+                  "tag_name": "v1.3.0",
+                  "name": "BanShi v1.3.0",
+                  "html_url": "https://github.com/ShuiPwaterbottle/BanShi/releases/tag/v1.3.0",
                   "assets": []
                 }
                 """.trimIndent()
@@ -90,11 +90,11 @@ class AppUpdateCheckerTest {
                 client = OkHttpClient(),
                 latestReleaseApiUrl = server.url("/releases/latest").toString()
             )
-            val state = checker.checkForUpdate(currentVersion = "1.2.0")
+            val state = checker.checkForUpdate(currentVersion = "1.3.0")
             assertTrue(state is UpdateCheckState.UpToDate)
             val upToDate = state as UpdateCheckState.UpToDate
-            assertEquals("1.2.0", upToDate.currentVersion)
-            assertEquals("1.2.0", upToDate.latestVersion)
+            assertEquals("1.3.0", upToDate.currentVersion)
+            assertEquals("1.3.0", upToDate.latestVersion)
         } finally {
             server.shutdown()
         }

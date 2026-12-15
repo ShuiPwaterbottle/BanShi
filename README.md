@@ -1,6 +1,6 @@
-# VidGif — Android 多平台视频与 GIF 动图解析转换应用
+# BanShi — Android 多平台视频与 GIF 动图搬运工具
 
-VidGif（原名 ClipVault）是一款基于 **Kotlin + Jetpack Compose + Material 3** 构建的现代 Android 视频下载与 GIF 动图工具，支持 **X (Twitter)**、**Instagram** 和 **哔哩哔哩 (Bilibili)** 的公开视频与 X GIF 动图解析保存，并内置纯离线 **MP4 转 GIF** 转换器。
+**BanShi**（原名 VidGif / ClipVault）是一款基于 **Kotlin + Jetpack Compose + Material 3** 构建的现代 Android 视频下载与 GIF 动图转运工具，支持 **X (Twitter)**、**Instagram** 和 **哔哩哔哩 (Bilibili)** 的公开视频与 X GIF 动图解析保存，支持自托管云端 FFmpeg 高清音视频合并与双遍调色板 GIF 生成，并内置纯离线 **MP4 转 GIF** 转换器与 GitHub Releases 自动检查更新。
 
 ---
 
@@ -12,12 +12,12 @@ VidGif（原名 ClipVault）是一款基于 **Kotlin + Jetpack Compose + Materia
    - **哔哩哔哩 (Bilibili)**：支持直接粘贴 B站 App 完整分享文案（如 `【标题】 https://b23.tv/xxxx`）、标准 `BV` / `AV` 链接、纯 `BV` 号，自动展开 `b23.tv` 短链，支持 **多P分集切换**、自动携带 `Referer` 请求头及备用 CDN 故障切换。
 
 2. **无缝系统分享集成 (`ACTION_SEND`)**
-   - 在 X、Instagram 或哔哩哔哩中点击「分享」→ 选择 **ClipVault**，自动填入链接并开始解析。
+   - 在 X、Instagram 或哔哩哔哩中点击「分享」→ 选择 **BanShi**，自动填入链接并开始解析。
    - 支持一键从剪贴板粘贴，以及可选的「启动时自动读取剪贴板」。
 
 3. **可靠流式下载与相册入库 (`VideoDownloader`)**
    - 实时进度条（已下载大小 / 总大小 / 百分比）与随时取消下载。
-   - 遵循 Android 10+ Scoped Storage 规范，通过 `MediaStore.Video.Media` 写入公共目录 `Movies/ClipVault`（无需危险存储权限），下载完成即刻出现在系统相册中；同时兼容 Android 8–9。
+   - 遵循 Android 10+ Scoped Storage 规范，通过 `MediaStore` 写入公共目录 `Movies/BanShi` 与 `Pictures/BanShi`（无需危险存储权限），下载完成即刻出现在系统相册中；同时兼容 Android 8–9。
 
 4. **本地下载记录与设置**
    - 下载历史按平台筛选（全部 / X / Instagram / 哔哩哔哩），支持直接调用系统播放器播放、分享视频文件、复制原链接或清理记录。

@@ -176,7 +176,7 @@ class VideoDownloader(
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Video.Media.MIME_TYPE, mimeType)
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/VidGif")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/BanShi")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
@@ -206,12 +206,12 @@ class VideoDownloader(
             @Suppress("DEPRECATION")
             val publicMoviesDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                "VidGif"
+                "BanShi"
             )
             val targetDir = if (publicMoviesDir.exists() || publicMoviesDir.mkdirs()) {
                 publicMoviesDir
             } else {
-                File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "VidGif").apply {
+                File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "BanShi").apply {
                     mkdirs()
                 }
             }
