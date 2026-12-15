@@ -1,5 +1,15 @@
 # 更新日志 (Changelog)
 
+## [v1.1.2] - 2026-12-15
+### 修复与改进
+- **重构 GIF 抽帧解码引擎（彻底解决部分设备解码空帧问题）**：新增基于 Android 底层 `MediaExtractor` + `MediaCodec` 通用软件解码器（优先调用标准软解并直接读取 YUV420 帧）的抽帧管线，完整支持非 16 像素对齐尺寸、`ftypiso5` 封装及含 B 帧的 MP4 视频，同时将原 `MediaMetadataRetriever` 保留为备用回退方案。
+- **大幅提升 MP4 转 GIF 速度与流畅度**：顺序流式解码替代逐帧随机 seek，转码耗时显著降低，并完整支持 0°/90°/180°/270° 旋转矫正。
+
+### 安装说明
+- 已安装 `v1.0.3` 及以上版本的用户可直接下载 `VidGif-v1.1.2.apk` **覆盖升级**（无需卸载）。
+
+---
+
 ## [v1.1.1] - 2026-12-15
 ### 修复与改进
 - **修复部分机型转换 X GIF 动图报「无法获取视频时长」的问题**：针对 Twitter GIF 采用的 `ftypiso5` MP4 封装，升级为三层时长与分辨率探测（`MediaMetadataRetriever` 改用更稳的 `FileDescriptor` → `MediaExtractor` 视频轨解析 → 纯 Kotlin MP4 `mvhd`/`mdhd` 容器头直接解析）。

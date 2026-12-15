@@ -44,6 +44,10 @@ import kotlin.math.roundToInt
 /**
  * Converts either a local MP4 video Uri or a remote resolved VideoInfo/VideoVariant
  * into a looping animated GIF (.gif) saved directly to Android's Pictures/VidGif gallery.
+ *
+ * Uses `MediaExtractor` + software `MediaCodec` (`MediaCodecFrameDecoder`) as the primary
+ * frame extraction engine for broad device/container compatibility and speed, falling back
+ * to `MediaMetadataRetriever` if needed.
  */
 class Mp4ToGifConverter(
     private val context: Context,
@@ -54,10 +58,13 @@ class Mp4ToGifConverter(
         const val DEFAULT_REMOTE_VIDEO_GIF_CLIP_MS = 12_000L
     }
 
+    private val codecDecoder = MediaCodecFrameDecoder(context)
+
     private data class ProbedVideoInfo(
         val durationMs: Long,
         val width: Int,
         val height: Int,
+        val rotation: Int,
         val frameCount: Int?
     )
 
@@ -65,7 +72,7 @@ class Mp4ToGifConverter(
         runCatching {
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(context, uri)
+                runCatching { retriever.setDataSource(context, uri) }
                 val probed = probeVideoInfo(
                     retriever = retriever,
                     localFile = null,
@@ -124,7 +131,7 @@ class Mp4ToGifConverter(
         val tempFile = File(context.cacheDir, "vidgif_src_${System.currentTimeMillis()}.mp4")
         try {
             downloadToTempFile(variant, tempFile)
-            emit(GifConversionProgress.Preparing("源文件已就绪，正在编码 GIF 动图..."))
+            emit(GifConversionProgress.Preparing("源文件已就绪，正在解码并编码 GIF 动图..."))
 
             convertSourceToGif(
                 localFile = tempFile,
@@ -167,20 +174,22 @@ class Mp4ToGifConverter(
         val retriever = MediaMetadataRetriever()
         var target: GifOutputTarget? = null
         try {
-            when {
-                localFile != null -> {
-                    FileInputStream(localFile).use { fis ->
-                        retriever.setDataSource(fis.fd)
+            val retrieverReady = runCatching {
+                when {
+                    localFile != null -> {
+                        FileInputStream(localFile).use { fis ->
+                            retriever.setDataSource(fis.fd)
+                        }
                     }
+                    contentUri != null -> {
+                        retriever.setDataSource(context, contentUri)
+                    }
+                    else -> throw IllegalStateException("缺少视频输入源")
                 }
-                contentUri != null -> {
-                    retriever.setDataSource(context, contentUri)
-                }
-                else -> throw IllegalStateException("缺少视频输入源")
-            }
+            }.isSuccess
 
             val probed = probeVideoInfo(
-                retriever = retriever,
+                retriever = if (retrieverReady) retriever else null,
                 localFile = localFile,
                 contentUri = contentUri,
                 hintWidth = hintWidth,
@@ -195,6 +204,19 @@ class Mp4ToGifConverter(
             val fps = options.fps.coerceIn(5, 20)
             val frameStepMs = max(50L, 1000L / fps)
 
+            val clampedStart = if (durationMs > 0L) {
+                options.startMs.coerceIn(0L, max(0L, durationMs - 200L))
+            } else {
+                max(0L, options.startMs)
+            }
+            val clampedEnd = if (durationMs > 0L) {
+                val requestedEnd = if (options.endMs <= clampedStart) durationMs else options.endMs
+                min(durationMs, min(requestedEnd, clampedStart + MAX_GIF_DURATION_MS))
+            } else {
+                clampedStart + MAX_GIF_DURATION_MS
+            }
+            val estimatedTotalFrames = max(1, ((clampedEnd - clampedStart) / frameStepMs).toInt().coerceAtMost(300))
+
             val fileName = buildSafeGifName(platform, title)
             target = createGifOutputTarget(fileName)
 
@@ -202,78 +224,104 @@ class Mp4ToGifConverter(
             val encoder = AnimatedGifEncoder(countingStream, outW, outH, loopCount = 0)
             encoder.start()
 
-            val pixels = IntArray(outW * outH)
             var encodedCount = 0
+            var codecError: Throwable? = null
 
-            if (durationMs > 0L) {
-                val clampedStart = options.startMs.coerceIn(0L, max(0L, durationMs - 200L))
-                val requestedEnd = if (options.endMs <= clampedStart) durationMs else options.endMs
-                val clampedEnd = min(durationMs, min(requestedEnd, clampedStart + MAX_GIF_DURATION_MS))
-                val clipDurationMs = max(200L, clampedEnd - clampedStart)
-                val totalFrames = max(1, (clipDurationMs / frameStepMs).toInt().coerceAtMost(300))
+            // Primary Engine: MediaExtractor + MediaCodec software decoder (fast & universally compatible)
+            val codecResult = runCatching {
+                codecDecoder.decodeFrames(
+                    localFile = localFile,
+                    contentUri = contentUri,
+                    startMs = clampedStart,
+                    endMs = clampedEnd,
+                    frameStepMs = frameStepMs,
+                    maxFrames = 300,
+                    outWidth = outW,
+                    outHeight = outH,
+                    fallbackRotation = probed.rotation
+                ) { argbPixels, frameIndex ->
+                    encoder.addFrame(argbPixels, frameStepMs.toInt())
+                    val denom = max(estimatedTotalFrames, frameIndex)
+                    emitProgress(
+                        GifConversionProgress.Converting(
+                            currentFrame = frameIndex,
+                            totalFrames = denom,
+                            progressFraction = (frameIndex.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
+                        )
+                    )
+                }
+            }
 
-                for (frameIdx in 0 until totalFrames) {
-                    if (!currentCoroutineContext().isActive) {
-                        throw CancellationException("GIF conversion cancelled")
+            codecResult.fold(
+                onSuccess = { count -> encodedCount = count },
+                onFailure = { err ->
+                    if (err is CancellationException) throw err
+                    codecError = err
+                }
+            )
+
+            // Fallback Engine: MediaMetadataRetriever timestamp/index extraction
+            if (encodedCount == 0 && retrieverReady) {
+                val pixels = IntArray(outW * outH)
+                if (durationMs > 0L) {
+                    for (frameIdx in 0 until estimatedTotalFrames) {
+                        if (!currentCoroutineContext().isActive) {
+                            throw CancellationException("GIF conversion cancelled")
+                        }
+                        val timeUs = (clampedStart + frameIdx * frameStepMs) * 1000L
+                        val rawFrame = extractScaledFrame(retriever, timeUs, outW, outH)
+                        if (rawFrame != null) {
+                            val prepared = ensureExactSizeArgb(rawFrame, outW, outH)
+                            prepared.getPixels(pixels, 0, outW, 0, 0, outW, outH)
+                            encoder.addFrame(pixels, frameStepMs.toInt())
+                            encodedCount++
+                            if (prepared !== rawFrame) prepared.recycle()
+                            rawFrame.recycle()
+                        }
+                        emitProgress(
+                            GifConversionProgress.Converting(
+                                currentFrame = frameIdx + 1,
+                                totalFrames = estimatedTotalFrames,
+                                progressFraction = ((frameIdx + 1).toFloat() / estimatedTotalFrames.toFloat()).coerceIn(0f, 1f)
+                            )
+                        )
                     }
+                }
 
-                    val timeUs = (clampedStart + frameIdx * frameStepMs) * 1000L
-                    val rawFrame = extractScaledFrame(retriever, timeUs, outW, outH)
-                    if (rawFrame != null) {
+                if (encodedCount == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val totalIndexFrames = (probed.frameCount ?: 90).coerceIn(1, 240)
+                    val stride = max(1, totalIndexFrames / 120)
+                    val expectedSteps = max(1, (totalIndexFrames + stride - 1) / stride)
+                    var stepNum = 0
+                    var idx = 0
+                    while (idx < totalIndexFrames) {
+                        if (!currentCoroutineContext().isActive) {
+                            throw CancellationException("GIF conversion cancelled")
+                        }
+                        val rawFrame = runCatching { retriever.getFrameAtIndex(idx) }.getOrNull() ?: break
                         val prepared = ensureExactSizeArgb(rawFrame, outW, outH)
                         prepared.getPixels(pixels, 0, outW, 0, 0, outW, outH)
                         encoder.addFrame(pixels, frameStepMs.toInt())
                         encodedCount++
-                        if (prepared !== rawFrame) {
-                            prepared.recycle()
-                        }
+                        if (prepared !== rawFrame) prepared.recycle()
                         rawFrame.recycle()
-                    }
 
-                    val fraction = (frameIdx + 1).toFloat() / totalFrames.toFloat()
-                    emitProgress(
-                        GifConversionProgress.Converting(
-                            currentFrame = frameIdx + 1,
-                            totalFrames = totalFrames,
-                            progressFraction = fraction.coerceIn(0f, 1f)
+                        stepNum++
+                        emitProgress(
+                            GifConversionProgress.Converting(
+                                currentFrame = stepNum,
+                                totalFrames = expectedSteps,
+                                progressFraction = (stepNum.toFloat() / expectedSteps.toFloat()).coerceIn(0f, 1f)
+                            )
                         )
-                    )
-                }
-            }
-
-            // Fallback: API 28+ sequential frame-index extraction if duration was unavailable or timestamp seek yielded 0 frames
-            if (encodedCount == 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val totalIndexFrames = (probed.frameCount ?: 90).coerceIn(1, 240)
-                val stride = max(1, totalIndexFrames / 120)
-                val expectedSteps = max(1, (totalIndexFrames + stride - 1) / stride)
-                var stepNum = 0
-                var idx = 0
-                while (idx < totalIndexFrames) {
-                    if (!currentCoroutineContext().isActive) {
-                        throw CancellationException("GIF conversion cancelled")
+                        idx += stride
                     }
-                    val rawFrame = runCatching { retriever.getFrameAtIndex(idx) }.getOrNull() ?: break
-                    val prepared = ensureExactSizeArgb(rawFrame, outW, outH)
-                    prepared.getPixels(pixels, 0, outW, 0, 0, outW, outH)
-                    encoder.addFrame(pixels, frameStepMs.toInt())
-                    encodedCount++
-                    if (prepared !== rawFrame) prepared.recycle()
-                    rawFrame.recycle()
-
-                    stepNum++
-                    emitProgress(
-                        GifConversionProgress.Converting(
-                            currentFrame = stepNum,
-                            totalFrames = expectedSteps,
-                            progressFraction = (stepNum.toFloat() / expectedSteps.toFloat()).coerceIn(0f, 1f)
-                        )
-                    )
-                    idx += stride
                 }
             }
 
             if (encodedCount == 0) {
-                throw IllegalStateException("未能从该视频中解码出有效画面帧（可能是编码格式不受设备硬件解码器支持）")
+                val detail = codecError?.message?.take(120)?.let { "（$it）" }.orEmpty()
+                throw IllegalStateException("未能从该视频中解码出有效画面帧$detail")
             }
 
             encoder.finish()
@@ -307,30 +355,24 @@ class Mp4ToGifConverter(
         }
     }
 
-    /**
-     * 3-tier metadata probe:
-     * 1. MediaMetadataRetriever
-     * 2. Android MediaExtractor video track MediaFormat
-     * 3. Pure-Kotlin MP4 box parser (moov -> mvhd/mdhd) + optional caller hints
-     */
     private fun probeVideoInfo(
-        retriever: MediaMetadataRetriever,
+        retriever: MediaMetadataRetriever?,
         localFile: File?,
         contentUri: Uri?,
         hintWidth: Int?,
         hintHeight: Int?,
         hintDurationSec: Int?
     ): ProbedVideoInfo {
-        var durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+        var durationMs = retriever?.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             ?.toLongOrNull()?.takeIf { it > 0L } ?: 0L
-        var rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+        var rawW = retriever?.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             ?.toIntOrNull()?.takeIf { it > 0 } ?: 0
-        var rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        var rawH = retriever?.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
             ?.toIntOrNull()?.takeIf { it > 0 } ?: 0
-        var rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+        var rotation = retriever?.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
             ?.toIntOrNull() ?: 0
         val frameCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
+            retriever?.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
                 ?.toIntOrNull()?.takeIf { it > 0 }
         } else {
             null
@@ -373,7 +415,7 @@ class Mp4ToGifConverter(
             }
         }
 
-        // Tier 3: Pure-Kotlin MP4 mvhd/mdhd box parser (handles Twitter ftypiso5 GIFs reliably)
+        // Tier 3: Pure-Kotlin MP4 mvhd/mdhd box parser
         if (durationMs <= 0L) {
             durationMs = when {
                 localFile != null -> Mp4BoxParser.readDurationMs(localFile) ?: 0L
@@ -382,7 +424,6 @@ class Mp4ToGifConverter(
             }
         }
 
-        // Final fallback: caller hint or frameCount estimation (~25fps)
         if (durationMs <= 0L && hintDurationSec != null && hintDurationSec > 0) {
             durationMs = hintDurationSec * 1000L
         }
@@ -398,13 +439,13 @@ class Mp4ToGifConverter(
             durationMs = durationMs,
             width = finalW,
             height = finalH,
+            rotation = rotation,
             frameCount = frameCount
         )
     }
 
     private fun readDurationFromContentUri(uri: Uri): Long? {
         return runCatching {
-            // Read only first 256 KB where moov/mvhd lives for fast-start MP4s
             context.contentResolver.openInputStream(uri)?.use { input ->
                 val buf = ByteArray(256 * 1024)
                 var total = 0
