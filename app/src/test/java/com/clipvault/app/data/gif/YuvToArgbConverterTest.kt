@@ -87,4 +87,28 @@ class YuvToArgbConverterTest {
         assertEquals(0xFF000000.toInt(), out90[0])
         assertTrue(((out90[3] ushr 16) and 0xFF) >= 250)
     }
+
+    @Test
+    fun `flips OpenGL bottom-up RGBA pixels to top-down ARGB cleanly`() {
+        // 2x2 image in OpenGL glReadPixels bottom-up order:
+        // Row 0 (GL bottom): Red, Green
+        // Row 1 (GL top):    Blue, White
+        val rgba = byteArrayOf(
+            // GL row 0 (bottom)
+            0xFF.toByte(), 0x00, 0x00, 0xFF.toByte(), // Red
+            0x00, 0xFF.toByte(), 0x00, 0xFF.toByte(), // Green
+            // GL row 1 (top)
+            0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), // Blue
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte() // White
+        )
+        val out = IntArray(4)
+        YuvToArgbConverter.rgbaBottomUpToArgbTopDown(ByteBuffer.wrap(rgba), 2, 2, out)
+
+        // Top-down row 0 should be Blue, White
+        assertEquals(0xFF0000FF.toInt(), out[0])
+        assertEquals(0xFFFFFFFF.toInt(), out[1])
+        // Top-down row 1 should be Red, Green
+        assertEquals(0xFFFF0000.toInt(), out[2])
+        assertEquals(0xFF00FF00.toInt(), out[3])
+    }
 }

@@ -160,6 +160,31 @@ object YuvToArgbConverter {
         }
     }
 
+    /**
+     * Converts bottom-up RGBA_8888 bytes from OpenGL `glReadPixels` into a top-down
+     * Android `ARGB_8888` pixel array (`0xFFRRGGBB`).
+     */
+    fun rgbaBottomUpToArgbTopDown(
+        rgbaBuf: ByteBuffer,
+        width: Int,
+        height: Int,
+        outArgb: IntArray
+    ) {
+        val rowBytes = width * 4
+        var dstIdx = 0
+        for (row in 0 until height) {
+            val srcRow = height - 1 - row
+            var srcPos = srcRow * rowBytes
+            for (col in 0 until width) {
+                val r = rgbaBuf.get(srcPos).toInt() and 0xFF
+                val g = rgbaBuf.get(srcPos + 1).toInt() and 0xFF
+                val b = rgbaBuf.get(srcPos + 2).toInt() and 0xFF
+                outArgb[dstIdx++] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                srcPos += 4
+            }
+        }
+    }
+
     internal fun yuvToArgbPixel(y: Int, u: Int, v: Int): Int {
         val c = (y - 16).coerceAtLeast(0)
         val d = u - 128

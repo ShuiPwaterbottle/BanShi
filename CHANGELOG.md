@@ -1,5 +1,18 @@
 # 更新日志 (Changelog)
 
+## [v1.1.3] - 2026-12-15
+### 修复与改进
+- **彻底修复 X (Twitter) `ftypiso5` 非 16 像素对齐动图（如 270×270 含 B 帧与 edit list 的 MP4）解码失败问题**：
+  - **新增 `ftypiso5` 容器头原地标准化**：针对 Twitter/X 动图非分片 MP4 却标记为 `ftypiso5`/`iso6` 导致部分安卓机型 Stagefright 提取器拒读的问题，自动原地标准化为通用 `ftypisom`/`iso2`（保持文件长度与 `stco` 偏移完全不变），兼容所有原生组件。
+  - **新增离屏 `EGL14 + OpenGL ES 2.0 SurfaceTexture` 渲染抽帧引擎**：优先让 `MediaCodec` 解码到标准 `Surface`，由 GPU 自动处理任意厂商私有 YUV/UBWC 像素格式、非 16 对齐裁剪、旋转矫正与双线性缩放，解决部分机型 ByteBuffer/Image 模式解码返回空帧或抛出无消息 `IllegalStateException` 的问题。
+  - **新增纯 Kotlin MP4 轨道解复用器（`Mp4SampleDemuxer`）**：完全绕过系统 `MediaExtractor`，直接解析 `stsd/avcC/stts/ctts/stss/stsc/stsz/stco/elst` 并将 AVCC 样本转换为标准 Annex-B 码流直喂 `MediaCodec`，作为系统解复用器异常时的终极兜底。
+  - **修复 `MediaCodec` 多项底层兼容性隐患**：不再在收到 `INFO_OUTPUT_FORMAT_CHANGED` 之前提前访问 `codec.outputFormat`；为每个候选解码器构造独立 `MediaFormat` 避免污染；完善多引擎级联与失败诊断信息输出。
+
+### 安装说明
+- 已安装 `v1.0.3` 及以上版本的用户可直接下载 `VidGif-v1.1.3.apk` **覆盖升级**（无需卸载）。
+
+---
+
 ## [v1.1.2] - 2026-12-15
 ### 修复与改进
 - **重构 GIF 抽帧解码引擎（彻底解决部分设备解码空帧问题）**：新增基于 Android 底层 `MediaExtractor` + `MediaCodec` 通用软件解码器（优先调用标准软解并直接读取 YUV420 帧）的抽帧管线，完整支持非 16 像素对齐尺寸、`ftypiso5` 封装及含 B 帧的 MP4 视频，同时将原 `MediaMetadataRetriever` 保留为备用回退方案。

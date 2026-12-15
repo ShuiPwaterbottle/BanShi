@@ -131,6 +131,10 @@ class Mp4ToGifConverter(
         val tempFile = File(context.cacheDir, "vidgif_src_${System.currentTimeMillis()}.mp4")
         try {
             downloadToTempFile(variant, tempFile)
+            // Twitter/X GIF MP4s are non-fragmented moov+mdat containers stamped with ftypiso5,
+            // which breaks some Android OEM extractors. Normalizing iso5 -> isom in-place
+            // keeps exact file size & chunk offsets while maximizing compatibility.
+            Mp4BoxParser.normalizeIso5BrandInPlace(tempFile)
             emit(GifConversionProgress.Preparing("源文件已就绪，正在解码并编码 GIF 动图..."))
 
             convertSourceToGif(
@@ -226,8 +230,9 @@ class Mp4ToGifConverter(
 
             var encodedCount = 0
             var codecError: Throwable? = null
+            val decodeDiagnostics = mutableListOf<String>()
 
-            // Primary Engine: MediaExtractor + MediaCodec software decoder (fast & universally compatible)
+            // Primary Engine: Multi-stage MediaCodec (EGL SurfaceTexture + Software YUV + Pure-Kotlin MP4 Demuxer)
             val codecResult = runCatching {
                 codecDecoder.decodeFrames(
                     localFile = localFile,
@@ -253,12 +258,61 @@ class Mp4ToGifConverter(
             }
 
             codecResult.fold(
-                onSuccess = { count -> encodedCount = count },
+                onSuccess = { outcome ->
+                    encodedCount = outcome.encodedCount
+                    decodeDiagnostics += outcome.diagnostics
+                },
                 onFailure = { err ->
                     if (err is CancellationException) throw err
                     codecError = err
                 }
             )
+
+            // If a local contentUri failed to decode directly (e.g. ftypiso5 local MP4),
+            // copy to a temporary file, normalize ftyp, and retry with full MediaCodec + Pure MP4 Demuxer.
+            if (encodedCount == 0 && localFile == null && contentUri != null) {
+                val localTemp = copyContentUriToTempFile(contentUri)
+                if (localTemp != null) {
+                    try {
+                        Mp4BoxParser.normalizeIso5BrandInPlace(localTemp)
+                        val retryResult = runCatching {
+                            codecDecoder.decodeFrames(
+                                localFile = localTemp,
+                                contentUri = null,
+                                startMs = clampedStart,
+                                endMs = clampedEnd,
+                                frameStepMs = frameStepMs,
+                                maxFrames = 300,
+                                outWidth = outW,
+                                outHeight = outH,
+                                fallbackRotation = probed.rotation
+                            ) { argbPixels, frameIndex ->
+                                encoder.addFrame(argbPixels, frameStepMs.toInt())
+                                val denom = max(estimatedTotalFrames, frameIndex)
+                                emitProgress(
+                                    GifConversionProgress.Converting(
+                                        currentFrame = frameIndex,
+                                        totalFrames = denom,
+                                        progressFraction = (frameIndex.toFloat() / denom.toFloat()).coerceIn(0f, 1f)
+                                    )
+                                )
+                            }
+                        }
+                        retryResult.fold(
+                            onSuccess = { outcome ->
+                                encodedCount = outcome.encodedCount
+                                decodeDiagnostics += outcome.diagnostics
+                            },
+                            onFailure = { err ->
+                                if (err is CancellationException) throw err
+                                if (codecError == null) codecError = err
+                            }
+                        )
+                    } finally {
+                        runCatching { if (localTemp.exists()) localTemp.delete() }
+                    }
+                }
+            }
 
             // Fallback Engine: MediaMetadataRetriever timestamp/index extraction
             if (encodedCount == 0 && retrieverReady) {
@@ -320,7 +374,19 @@ class Mp4ToGifConverter(
             }
 
             if (encodedCount == 0) {
-                val detail = codecError?.message?.take(120)?.let { "（$it）" }.orEmpty()
+                val diagParts = buildList {
+                    codecError?.let { err ->
+                        val cls = err::class.java.simpleName.ifBlank { "Error" }
+                        val msg = err.message?.trim()
+                        add(if (msg.isNullOrBlank()) cls else "$cls: $msg")
+                    }
+                    if (decodeDiagnostics.isNotEmpty()) {
+                        add(decodeDiagnostics.take(3).joinToString("; "))
+                    }
+                }
+                val detail = diagParts.joinToString(" | ").take(160).let {
+                    if (it.isNotBlank()) "（$it）" else ""
+                }
                 throw IllegalStateException("未能从该视频中解码出有效画面帧$detail")
             }
 
@@ -415,7 +481,16 @@ class Mp4ToGifConverter(
             }
         }
 
-        // Tier 3: Pure-Kotlin MP4 mvhd/mdhd box parser
+        // Tier 3: Pure-Kotlin MP4 box & track metadata parser
+        if (localFile != null && (durationMs <= 0L || rawW <= 0 || rawH <= 0)) {
+            val demuxed = Mp4SampleDemuxer.parseVideoTrack(localFile)
+            if (demuxed != null) {
+                if (durationMs <= 0L && demuxed.durationMs > 0L) durationMs = demuxed.durationMs
+                if (rawW <= 0 && demuxed.width > 0) rawW = demuxed.width
+                if (rawH <= 0 && demuxed.height > 0) rawH = demuxed.height
+                if (rotation == 0 && demuxed.rotation != 0) rotation = demuxed.rotation
+            }
+        }
         if (durationMs <= 0L) {
             durationMs = when {
                 localFile != null -> Mp4BoxParser.readDurationMs(localFile) ?: 0L
@@ -455,6 +530,35 @@ class Mp4ToGifConverter(
                     total += read
                 }
                 if (total >= 16) Mp4BoxParser.readDurationMs(buf.copyOf(total)) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun copyContentUriToTempFile(uri: Uri): File? {
+        val maxCopyBytes = 80L * 1024L * 1024L
+        return runCatching {
+            val temp = File(context.cacheDir, "vidgif_local_${System.currentTimeMillis()}.mp4")
+            var copied = 0L
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(temp).use { output ->
+                    val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read == -1) break
+                        copied += read
+                        if (copied > maxCopyBytes) {
+                            output.close()
+                            temp.delete()
+                            return@runCatching null
+                        }
+                        output.write(buf, 0, read)
+                    }
+                    output.flush()
+                }
+            } ?: return@runCatching null
+            if (temp.exists() && temp.length() >= 32L) temp else {
+                temp.delete()
+                null
             }
         }.getOrNull()
     }

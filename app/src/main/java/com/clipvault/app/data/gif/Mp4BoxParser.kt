@@ -30,6 +30,99 @@ object Mp4BoxParser {
         }.getOrNull()
     }
 
+    /**
+     * Twitter/X GIF MP4 files are standard non-fragmented `moov`+`mdat` files, yet carry
+     * `ftyp` major brand `iso5` (and compatible brand `iso6`), which causes some Android OEM
+     * Stagefright `MediaMetadataRetriever` / `MediaExtractor` implementations to reject the
+     * container or fail to decode frames.
+     *
+     * When the file has a top-level `moov` box and no `moof` box, patching `iso5` -> `isom`
+     * and `iso6` -> `iso2` in-place preserves exact file length and all `stco` offsets while
+     * making the container universally readable as standard MP4.
+     *
+     * @return `true` if the file header was patched.
+     */
+    fun normalizeIso5BrandInPlace(file: File): Boolean {
+        if (!file.exists() || file.length() < 24L) return false
+        return runCatching {
+            RandomAccessFile(file, "rw").use { raf ->
+                val fileLen = raf.length()
+                val header = ByteArray(8)
+                var ftypStart = -1L
+                var ftypSize = 0L
+                var hasMoov = false
+                var hasMoof = false
+
+                var offset = 0L
+                while (offset + 8L <= fileLen) {
+                    raf.seek(offset)
+                    if (raf.read(header) != 8) break
+                    var boxSize = readUInt32(header, 0)
+                    val boxType = String(header, 4, 4, Charsets.ISO_8859_1)
+                    var headerLen = 8L
+                    if (boxSize == 1L) {
+                        if (offset + 16L > fileLen) break
+                        val ext = ByteArray(8)
+                        if (raf.read(ext) != 8) break
+                        boxSize = readUInt64(ext, 0)
+                        headerLen = 16L
+                    } else if (boxSize == 0L) {
+                        boxSize = fileLen - offset
+                    }
+                    if (boxSize < headerLen || offset + boxSize > fileLen) break
+
+                    when (boxType) {
+                        "ftyp" -> if (ftypStart < 0L) {
+                            ftypStart = offset + headerLen
+                            ftypSize = boxSize - headerLen
+                        }
+                        "moov" -> hasMoov = true
+                        "moof" -> hasMoof = true
+                    }
+                    offset += boxSize
+                }
+
+                if (ftypStart < 0L || ftypSize < 8L || ftypSize > 256L || !hasMoov || hasMoof) {
+                    return@use false
+                }
+
+                val payload = ByteArray(ftypSize.toInt())
+                raf.seek(ftypStart)
+                raf.readFully(payload)
+
+                if (!normalizeFtypPayloadBytes(payload)) return@use false
+
+                raf.seek(ftypStart)
+                raf.write(payload)
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    internal fun normalizeFtypPayloadBytes(payload: ByteArray): Boolean {
+        if (payload.size < 8) return false
+        var changed = false
+
+        // Major brand at bytes 0..3
+        val major = String(payload, 0, 4, Charsets.ISO_8859_1)
+        if (major == "iso5" || major == "iso6") {
+            "isom".toByteArray(Charsets.ISO_8859_1).copyInto(payload, 0)
+            changed = true
+        }
+
+        // Compatible brands start at byte 8 (4 bytes each)
+        var pos = 8
+        while (pos + 4 <= payload.size) {
+            val brand = String(payload, pos, 4, Charsets.ISO_8859_1)
+            if (brand == "iso5" || brand == "iso6") {
+                "iso2".toByteArray(Charsets.ISO_8859_1).copyInto(payload, pos)
+                changed = true
+            }
+            pos += 4
+        }
+        return changed
+    }
+
     private fun parseBoxes(raf: RandomAccessFile, start: Long, end: Long, depth: Int): Long? {
         if (depth > 6) return null
         var offset = start
